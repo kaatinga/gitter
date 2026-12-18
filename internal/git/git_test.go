@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,5 +91,83 @@ func TestCLIAgainstRealRepo(t *testing.T) {
 	st, err = cli.Status(ctx, dir)
 	if err != nil || len(st.Changes) != 0 {
 		t.Fatalf("clean status = %+v err=%v", st, err)
+	}
+}
+
+func TestStatusConflictAndUpstream(t *testing.T) {
+	st := parseStatus([]byte("## main...origin/main [behind 1]\x00UU a.go\x00 M b.go\x00"))
+	if !st.Conflicted() || !st.HasUpstream() {
+		t.Errorf("conflicted=%v upstream=%v", st.Conflicted(), st.HasUpstream())
+	}
+	st = parseStatus([]byte("## main\x00 M b.go\x00AA c.go\x00"))
+	if !st.Conflicted() || st.HasUpstream() {
+		t.Errorf("conflicted=%v upstream=%v", st.Conflicted(), st.HasUpstream())
+	}
+	st = parseStatus([]byte("## main...origin/main\x00 M b.go\x00?? d\x00"))
+	if st.Conflicted() {
+		t.Error("clean merge state reported as conflicted")
+	}
+}
+
+// TestPullConflict builds a remote and a clone that changed the same line,
+// pulls, and checks the conflict shows in Status.
+func TestPullConflict(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base := t.TempDir()
+	env := append(os.Environ(),
+		"GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@example.com",
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	gitIn := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(path, s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remote, a, b := filepath.Join(base, "remote.git"), filepath.Join(base, "a"), filepath.Join(base, "b")
+	gitIn(base, "init", "-q", "--bare", "-b", "main", remote)
+	gitIn(base, "clone", "-q", remote, a)
+	write(filepath.Join(a, "f.txt"), "one\n")
+	gitIn(a, "add", ".")
+	gitIn(a, "commit", "-q", "-m", "one")
+	gitIn(a, "push", "-q", "origin", "main")
+	gitIn(base, "clone", "-q", remote, b)
+
+	write(filepath.Join(a, "f.txt"), "from a\n")
+	gitIn(a, "commit", "-q", "-am", "a")
+	gitIn(a, "push", "-q", "origin", "main")
+	write(filepath.Join(b, "f.txt"), "from b\n")
+	gitIn(b, "commit", "-q", "-am", "b")
+	gitIn(b, "config", "pull.rebase", "false")
+
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_AUTHOR_NAME", "T")
+	t.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "T")
+	t.Setenv("GIT_COMMITTER_EMAIL", "t@example.com")
+	cli := NewCLI(2)
+	out, err := cli.Pull(context.Background(), b)
+	if err == nil || !strings.Contains(out, "CONFLICT") {
+		t.Fatalf("pull: err=%v out=%q", err, out)
+	}
+	st, err := cli.Status(context.Background(), b)
+	if err != nil || !st.Conflicted() {
+		t.Fatalf("status after conflict: %+v err=%v", st, err)
+	}
+
+	// Pulling into the clean clone a works and says so.
+	out, err = cli.Pull(context.Background(), a)
+	if err != nil || !strings.Contains(out, "Already up to date") {
+		t.Fatalf("pull a: err=%v out=%q", err, out)
 	}
 }

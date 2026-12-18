@@ -44,6 +44,8 @@ type repoState struct {
 	commits       []git.Commit
 	commitsLoaded bool
 	commitsErr    error
+	pullOut       string // output of the last Pull all
+	pullErr       error  // its failure, conflicts included
 }
 
 type statusMsg struct {
@@ -63,9 +65,11 @@ type Model struct {
 	root      string
 	repos     []repos.Repo
 	git       Inspector
+	puller    Puller
 	committer Committer
 	state     map[string]*repoState
 	running   map[string]action // repository path → commit tool run in progress
+	pull      *pullRun          // Pull all in progress, else nil
 
 	notice       string // result of the last action, shown in the bottom line
 	noticeFailed bool
@@ -76,9 +80,9 @@ type Model struct {
 }
 
 // New returns the model for the repositories found below root.
-func New(root string, list []repos.Repo, g Inspector, c Committer) Model {
+func New(root string, list []repos.Repo, g Inspector, p Puller, c Committer) Model {
 	m := Model{
-		root: root, repos: list, git: g, committer: c,
+		root: root, repos: list, git: g, puller: p, committer: c,
 		state:   make(map[string]*repoState),
 		running: make(map[string]action),
 	}
@@ -159,7 +163,7 @@ func (m *Model) fitAll() {
 	m.repoSc.fit(len(m.repos), l.bodyH-2)
 	if st := m.selectedState(); st != nil {
 		m.changeSc.fit(len(st.status.Changes), l.changesH-2)
-		m.logSc.fit(len(st.commits), l.bodyH-l.changesH-2)
+		m.logSc.fit(len(st.commits), l.commitsH-2)
 	}
 }
 
@@ -183,6 +187,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case actionDoneMsg:
 		return m.finish(msg)
+
+	case pullDoneMsg:
+		return m.finishPull(msg)
 
 	case tea.MouseClickMsg:
 		return m.click(msg)
@@ -218,6 +225,8 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.start(actionCommit)
 	case keyPush, keyPushLegacy:
 		return m.start(actionPush)
+	case keyPullAll, keyPullAllLegacy:
+		return m.startPull()
 	case "r", "f5":
 		for _, r := range m.repos {
 			m.state[r.Path] = &repoState{}
@@ -279,7 +288,7 @@ func (m *Model) focused() (*scroll, int, int) {
 		if st == nil {
 			return nil, 0, 0
 		}
-		return &m.logSc, len(st.commits), max(1, l.bodyH-l.changesH-2)
+		return &m.logSc, len(st.commits), max(1, l.commitsH-2)
 	}
 	return nil, 0, 0
 }
@@ -309,6 +318,8 @@ type layout struct {
 	leftW, rightW int
 	bodyH         int
 	changesH      int // 0 when the changes pane is hidden
+	issueH        int // 0 when the Pull failed pane is hidden
+	commitsH      int
 }
 
 func (m Model) layout() layout {
@@ -318,13 +329,20 @@ func (m Model) layout() layout {
 	for _, r := range m.repos {
 		longest = max(longest, len(r.Name))
 	}
-	l.leftW = min(max(longest+4, 24), m.width/3)
+	l.leftW = min(max(longest+3, 24), m.width/3) // borders and a leading space
 	l.rightW = max(0, m.width-l.leftW)
 
 	if st := m.selectedState(); st != nil && len(st.status.Changes) > 0 {
 		want := len(st.status.Changes) + 2
 		l.changesH = max(3, min(want, l.bodyH/2))
 	}
+	if issue := pullIssue(m.selectedState()); len(issue) > 0 {
+		l.issueH = min(len(issue)+2, l.bodyH-l.changesH-3)
+		if l.issueH < 3 {
+			l.issueH = 0
+		}
+	}
+	l.commitsH = l.bodyH - l.changesH - l.issueH
 	return l
 }
 
@@ -361,33 +379,51 @@ func (m Model) screen() string {
 			focused: m.focus == focusChanges,
 		}.render(&m.changeSc, l.rightW, l.changesH))
 	}
+	if l.issueH > 0 {
+		var issue []row
+		for _, line := range pullIssue(st) {
+			issue = append(issue, row{plain: line, styled: styles.failure.Render(line)})
+		}
+		right = append(right, pane{
+			title:    "Pull failed",
+			rows:     issue,
+			noCursor: true,
+		}.render(&scroll{}, l.rightW, l.issueH))
+	}
 	right = append(right, pane{
 		title:   commitsTitle(r, st),
 		rows:    commitRows(st.commits),
 		empty:   commitsEmpty(st),
 		focused: m.focus == focusCommits,
-	}.render(&m.logSc, l.rightW, l.bodyH-l.changesH))
+	}.render(&m.logSc, l.rightW, l.commitsH))
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, lipgloss.JoinVertical(lipgloss.Left, right...))
 	return body + "\n" + m.bottomLine()
 }
 
+// repoRows colours each name by the repository's state: a merge conflict
+// inverted on red, a failed pull or an unreadable status in red, changes
+// inverted on light blue, not read yet dim, clean in the normal colour.
 func (m Model) repoRows() []row {
 	rows := make([]row, len(m.repos))
 	for i, r := range m.repos {
 		st := m.state[r.Path]
-		mark, style := " ", lipgloss.NewStyle()
+		style := lipgloss.NewStyle()
 		switch {
 		case !st.statusLoaded:
-			mark, style = "·", styles.dim
+			style = styles.dim
 		case st.statusErr != nil:
-			mark, style = "!", styles.bad
+			style = styles.bad
+		case st.status.Conflicted():
+			style = styles.conflict
+		case st.pullErr != nil:
+			style = styles.bad
 		case len(st.status.Changes) > 0:
-			mark, style = "●", styles.dirty
+			style = styles.dirty
 		}
 		rows[i] = row{
-			plain:  mark + " " + r.Name,
-			styled: style.Render(mark) + " " + r.Name,
+			plain:  " " + r.Name,
+			styled: " " + style.Render(r.Name),
 		}
 	}
 	return rows

@@ -3,8 +3,10 @@
 A two-panel terminal UI for git, in the spirit of Midnight Commander, for a
 workspace folder that holds many separate repositories.
 
-- **Left:** every git repository below the folder, as a flat list. A `●` marks
-  one with uncommitted changes, `!` one whose status could not be read.
+- **Left:** every git repository below the folder, as a flat list. Names are
+  coloured by state: black on red with a merge conflict, red when the last
+  pull failed or the status could not be read, black on light blue with
+  uncommitted changes, the normal colour when clean.
 - **Top right:** the changed files of the selected repository. The panel is
   hidden when the working tree is clean.
 - **Bottom right:** the commits of the selected repository (newest 500), with
@@ -30,6 +32,7 @@ Midnight Commander:
 |---|---|---|
 | `⇧F6 Commit` | Shift+F6 | F14 (what Terminal.app sends for Shift+F6) |
 | `⇧F7 Push` | Shift+F7 | F15 (Terminal.app) |
+| `⇧F8 Pull all` | Shift+F8 | F16 (Terminal.app) |
 | `F5 Reload` | F5, `r` | |
 | `F10 Quit` | F10, `q` | |
 
@@ -45,6 +48,25 @@ in every terminal; Cmd combinations do not (Terminal.app keeps them).
 With the mouse on, the terminal no longer
 selects text on a plain drag: hold Option (iTerm2, Terminal.app) or Shift
 (most others) to select.
+
+## Pull all
+
+Runs `git pull --no-edit` in every listed repository whose branch tracks a
+remote branch (the others are skipped), eight at a time. The bottom line shows
+the progress, then a summary: updated, up to date, conflicts, failed, skipped.
+
+gitter does not merge or rebase for you; it shows what went wrong:
+
+- **Conflict:** git leaves the merge or rebase in progress, as on the command
+  line, and the repository turns black on red. This comes from `git status`
+  (unmerged files), so it stays red until the conflict is resolved.
+- **Other failure** (network, local changes in the way, branches that cannot
+  be fast-forwarded): the name turns red and a **Pull failed** panel shows the
+  end of git's output for the selected repository. `F5` clears it.
+
+git runs without a terminal and with prompts off, so a missing credential or
+an ssh key passphrase fails the pull instead of freezing the screen. Use an
+ssh agent or a credential helper. Commit, Push and Pull all never run at once.
 
 ## Run
 

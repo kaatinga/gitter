@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // Change is one entry of `git status`.
@@ -21,10 +22,32 @@ type Change struct {
 // Untracked reports whether the file is not known to git.
 func (c Change) Untracked() bool { return c.X == '?' && c.Y == '?' }
 
+// Unmerged reports whether the file has an unresolved merge conflict: the
+// status codes DD, AU, UD, UA, DU, AA and UU of `git status`.
+func (c Change) Unmerged() bool {
+	return c.X == 'U' || c.Y == 'U' || (c.X == 'A' && c.Y == 'A') || (c.X == 'D' && c.Y == 'D')
+}
+
 // Status is the working tree state of a repository.
 type Status struct {
 	Branch  string // the `## ...` header: branch, upstream, ahead/behind
 	Changes []Change
+}
+
+// Conflicted reports whether any file has an unresolved merge conflict.
+func (s Status) Conflicted() bool {
+	for _, c := range s.Changes {
+		if c.Unmerged() {
+			return true
+		}
+	}
+	return false
+}
+
+// HasUpstream reports whether the checked-out branch tracks a remote branch:
+// the header then reads "main...origin/main".
+func (s Status) HasUpstream() bool {
+	return strings.Contains(s.Branch, "...")
 }
 
 // Commit is one entry of `git log`.
@@ -75,6 +98,32 @@ func (c *CLI) Log(ctx context.Context, dir string, limit int) ([]Commit, error) 
 		return nil, err
 	}
 	return parseLog(out), nil
+}
+
+// Pull runs `git pull` in dir and returns its output. It never waits for a
+// person: no merge-commit editor, no credential prompt, and no controlling
+// terminal, so ssh fails instead of asking for a passphrase over the screen.
+// A conflict leaves the merge or rebase in progress, as on the command line.
+func (c *CLI) Pull(ctx context.Context, dir string) (string, error) {
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-c.slots }()
+
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "pull", "--no-edit")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_MERGE_AUTOEDIT=no", "LC_ALL=C")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil && ctx.Err() != nil {
+		return text, fmt.Errorf("git pull: %w", ctx.Err())
+	}
+	if err != nil {
+		return text, fmt.Errorf("git pull: %w", err)
+	}
+	return text, nil
 }
 
 func (c *CLI) run(ctx context.Context, dir string, args ...string) ([]byte, error) {

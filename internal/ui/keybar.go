@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -18,6 +19,10 @@ const (
 	// Terminal.app sends Shift+F6 and Shift+F7 as the legacy F14 and F15.
 	keyCommitLegacy = "f14"
 	keyPushLegacy   = "f15"
+
+	// Pull all, and Terminal.app's name for Shift+F8.
+	keyPullAll       = "shift+f8"
+	keyPullAllLegacy = "f16"
 )
 
 // fkey is one entry of the function key bar at the bottom of the screen, as
@@ -33,6 +38,7 @@ type fkey struct {
 var fkeys = []fkey{
 	{name: "⇧F6", label: "Commit", key: tea.Key{Code: tea.KeyF6, Mod: tea.ModShift}, enabled: Model.canRun},
 	{name: "⇧F7", label: "Push", key: tea.Key{Code: tea.KeyF7, Mod: tea.ModShift}, enabled: Model.canRun},
+	{name: "⇧F8", label: "Pull all", key: tea.Key{Code: tea.KeyF8, Mod: tea.ModShift}, enabled: Model.canPull},
 	{name: "F5", label: "Reload", key: tea.Key{Code: tea.KeyF5}},
 	{name: "F10", label: "Quit", key: tea.Key{Code: tea.KeyF10}},
 }
@@ -45,7 +51,7 @@ const fkeyLabelW = 8
 // selected repository has changes and no run is in progress there.
 func (m Model) canRun() bool {
 	r, ok := m.selected()
-	return ok && m.showChanges() && m.running[r.Path] == actionNone
+	return ok && m.pull == nil && m.showChanges() && m.running[r.Path] == actionNone
 }
 
 // keybar renders the function key bar and returns where each entry lies,
@@ -82,7 +88,7 @@ func (m Model) bottomLine() string {
 	}
 	var note string
 	switch {
-	case len(m.running) > 0:
+	case len(m.running) > 0 || m.pull != nil:
 		note = styles.busy.Render(ansi.Truncate("  "+m.runningText(), rest, "…"))
 	case m.notice != "" && m.noticeFailed:
 		note = styles.failure.Render(ansi.Truncate("  "+m.notice, rest, "…"))
@@ -92,8 +98,12 @@ func (m Model) bottomLine() string {
 	return bar + pad(note, rest)
 }
 
-// runningText lists the runs in progress: "bcm: committing… · mon: pushing…".
+// runningText lists the runs in progress: "bcm: committing… · mon: pushing…"
+// or "pulling… 12/50".
 func (m Model) runningText() string {
+	if m.pull != nil {
+		return fmt.Sprintf("pulling… %d/%d", m.pull.done, m.pull.total)
+	}
 	parts := make([]string, 0, len(m.running))
 	for _, r := range m.repos {
 		switch m.running[r.Path] {

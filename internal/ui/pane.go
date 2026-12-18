@@ -44,10 +44,11 @@ func (s *scroll) fit(n, h int) {
 // pane draws a bordered box of exactly w×h cells with title in the top
 // border and the cursor position in the bottom border.
 type pane struct {
-	title   string
-	rows    []row
-	empty   string // shown when rows is empty
-	focused bool
+	title    string
+	rows     []row
+	empty    string // shown when rows is empty
+	focused  bool
+	noCursor bool // a read-only panel: no cursor bar
 }
 
 func (p pane) render(sc *scroll, w, h int) string {
@@ -81,7 +82,7 @@ func (p pane) render(sc *scroll, w, h int) string {
 		idx := sc.offset + i
 		var line string
 		switch {
-		case idx < len(p.rows) && idx == sc.cursor:
+		case idx < len(p.rows) && idx == sc.cursor && !p.noCursor:
 			bar := styles.cursor
 			if p.focused {
 				bar = styles.cursorFocused
@@ -99,7 +100,7 @@ func (p pane) render(sc *scroll, w, h int) string {
 
 	// Bottom border: ╰──── 3/120 ─╯
 	pos := ""
-	if len(p.rows) > 0 {
+	if len(p.rows) > 0 && !p.noCursor {
 		pos = fmt.Sprintf(" %d/%d ", sc.cursor+1, len(p.rows))
 	}
 	if ansi.StringWidth(pos)+1 > iw {
@@ -127,7 +128,7 @@ var styles = struct {
 	staged, unstaged      lipgloss.Style
 	untracked, dirty, bad lipgloss.Style
 	help, notice, failure lipgloss.Style
-	busy                  lipgloss.Style
+	busy, conflict        lipgloss.Style
 	fkeyNum, fkeyLabel    lipgloss.Style
 	fkeyOff               lipgloss.Style
 }{
@@ -145,12 +146,13 @@ var styles = struct {
 	staged:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
 	unstaged:      lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	untracked:     lipgloss.NewStyle().Foreground(lipgloss.Color("5")),
-	dirty:         lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
+	dirty:         lipgloss.NewStyle().Background(lipgloss.Color("117")).Foreground(lipgloss.Color("0")), // light blue, inverted
 	bad:           lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	help:          lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
 	notice:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
 	failure:       lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	busy:          lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
+	conflict:      lipgloss.NewStyle().Background(lipgloss.Color("9")).Foreground(lipgloss.Color("0")), // red, inverted
 	fkeyNum:       lipgloss.NewStyle().Foreground(lipgloss.Color("15")),
 	fkeyLabel:     lipgloss.NewStyle().Background(lipgloss.Color("6")).Foreground(lipgloss.Color("0")),
 	fkeyOff:       lipgloss.NewStyle().Background(lipgloss.Color("238")).Foreground(lipgloss.Color("244")),

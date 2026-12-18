@@ -16,6 +16,22 @@ import (
 type fakeGit struct {
 	status  map[string]git.Status
 	commits []git.Commit
+	pulls   map[string]fakePull
+}
+
+// fakePull is what Pull returns for a repository and the status it leaves.
+type fakePull struct {
+	out   string
+	err   error
+	after *git.Status
+}
+
+func (f fakeGit) Pull(_ context.Context, dir string) (string, error) {
+	p := f.pulls[dir]
+	if p.after != nil {
+		f.status[dir] = *p.after
+	}
+	return p.out, p.err
 }
 
 func (f fakeGit) Status(_ context.Context, dir string) (git.Status, error) {
@@ -71,7 +87,7 @@ func TestView(t *testing.T) {
 		commits: commits,
 	}
 	var calls []string
-	m := New("/w", list, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m = drive(t, next.(Model), m.Init())
 
@@ -120,7 +136,7 @@ func TestKeybar(t *testing.T) {
 		"/w/dirty": {Changes: []git.Change{{X: ' ', Y: 'M', Path: "a.go"}}},
 	}}
 	var calls []string
-	m := New("/w", list, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())
 
@@ -137,7 +153,7 @@ func TestKeybar(t *testing.T) {
 	if _, cmd := clickFkey(m, 0); cmd != nil {
 		t.Error("⇧F6 Commit acted on a clean repository")
 	}
-	if bottom := ansi.Strip(strings.Split(m.View().Content, "\n")[19]); !strings.HasPrefix(bottom, "⇧F6 Commit  ⇧F7 Push    F5 Reload  F10 Quit") {
+	if bottom := ansi.Strip(strings.Split(m.View().Content, "\n")[19]); !strings.HasPrefix(bottom, "⇧F6 Commit  ⇧F7 Push    ⇧F8 Pull all F5 Reload  F10 Quit") {
 		t.Errorf("bottom line = %q", bottom)
 	}
 
@@ -185,9 +201,104 @@ func TestKeybar(t *testing.T) {
 	}
 
 	// F10 Quit quits.
-	if _, cmd := clickFkey(m, 3); cmd == nil {
+	if _, cmd := clickFkey(m, 4); cmd == nil {
 		t.Error("F10 Quit gave no command")
 	} else if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Error("F10 Quit did not quit")
+	}
+}
+
+func TestRepoRowsColourInsteadOfMarker(t *testing.T) {
+	list := []repos.Repo{{Name: "clean", Path: "/w/clean"}, {Name: "dirty", Path: "/w/dirty"}}
+	g := fakeGit{status: map[string]git.Status{
+		"/w/dirty": {Changes: []git.Change{{X: ' ', Y: 'M', Path: "a.go"}}},
+	}}
+	var calls []string
+	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = drive(t, next.(Model), m.Init())
+
+	rows := m.repoRows()
+	for i, want := range []string{" clean", " dirty"} {
+		if rows[i].plain != want || ansi.Strip(rows[i].styled) != want {
+			t.Errorf("row %d = %q / %q, want %q", i, rows[i].plain, ansi.Strip(rows[i].styled), want)
+		}
+	}
+	if rows[1].styled != " "+styles.dirty.Render("dirty") {
+		t.Errorf("dirty row not coloured: %q", rows[1].styled)
+	}
+}
+
+func TestPullAll(t *testing.T) {
+	list := []repos.Repo{
+		{Name: "a", Path: "/w/a"}, {Name: "b", Path: "/w/b"},
+		{Name: "c", Path: "/w/c"}, {Name: "local", Path: "/w/local"},
+	}
+	tracked := git.Status{Branch: "main...origin/main"}
+	g := fakeGit{
+		status: map[string]git.Status{
+			"/w/a": tracked, "/w/b": tracked, "/w/c": tracked,
+			"/w/local": {Branch: "main"},
+		},
+		pulls: map[string]fakePull{
+			"/w/a": {out: "Updating 1..2\nFast-forward\n f.go | 2 +-"},
+			"/w/b": {
+				out:   "Auto-merging f.go\nCONFLICT (content): Merge conflict in f.go\nAutomatic merge failed; fix conflicts and then commit the result.",
+				err:   errors.New("git pull: exit status 1"),
+				after: &git.Status{Branch: "main...origin/main [ahead 1, behind 1]", Changes: []git.Change{{X: 'U', Y: 'U', Path: "f.go"}}},
+			},
+			"/w/c": {out: "fatal: unable to access 'https://example.com/c.git/': Could not resolve host", err: errors.New("git pull: exit status 128")},
+		},
+	}
+	var calls []string
+	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	m = drive(t, next.(Model), m.Init())
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyF8, Mod: tea.ModShift})
+	m = next.(Model)
+	if m.pull == nil || m.pull.total != 3 || m.pull.skipped != 1 {
+		t.Fatalf("pull run = %+v", m.pull)
+	}
+	if m.canPull() || m.canRun() {
+		t.Error("Pull all or Commit allowed while Pull all runs")
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "pulling… 0/3") {
+		t.Error("progress not shown")
+	}
+	m = drive(t, m, cmd)
+
+	if m.pull != nil {
+		t.Fatal("Pull all did not finish")
+	}
+	want := "pull all: 1 updated · 0 up to date · 1 conflict · 1 failed · 1 skipped"
+	if m.notice != want || !m.noticeFailed {
+		t.Errorf("notice = %q (failed=%v), want %q", m.notice, m.noticeFailed, want)
+	}
+
+	rows := m.repoRows()
+	if rows[1].styled != " "+styles.conflict.Render("b") {
+		t.Errorf("conflicted repo not red: %q", rows[1].styled)
+	}
+	if rows[2].styled != " "+styles.bad.Render("c") {
+		t.Errorf("failed repo not red: %q", rows[2].styled)
+	}
+	if rows[0].styled != " a" || rows[3].styled != " local" {
+		t.Errorf("rows = %q, %q", rows[0].styled, rows[3].styled)
+	}
+
+	// Selecting c shows git's message in the Pull failed panel.
+	for range 2 {
+		next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		m = drive(t, next.(Model), cmd)
+	}
+	v := ansi.Strip(m.View().Content)
+	if !strings.Contains(v, "Pull failed") || !strings.Contains(v, "Could not resolve host") {
+		t.Errorf("Pull failed panel missing:\n%s", v)
+	}
+	for i, l := range strings.Split(m.View().Content, "\n") {
+		if w := ansi.StringWidth(l); w != 120 {
+			t.Errorf("line %d is %d wide", i, w)
+		}
 	}
 }

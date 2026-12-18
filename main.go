@@ -43,7 +43,8 @@ func run(root string, depth int) error {
 	if err != nil {
 		return err
 	}
-	m := ui.New(root, list, git.NewCLI(8), committer.New("commit"))
+	cli := git.NewCLI(8)
+	m := ui.New(root, list, cli, cli, committer.New("commit"))
 	_, err = tea.NewProgram(m).Run()
 	return err
 }
