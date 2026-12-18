@@ -126,7 +126,10 @@ var styles = struct {
 	author, refs          lipgloss.Style
 	staged, unstaged      lipgloss.Style
 	untracked, dirty, bad lipgloss.Style
-	help                  lipgloss.Style
+	help, notice, failure lipgloss.Style
+	busy                  lipgloss.Style
+	fkeyNum, fkeyLabel    lipgloss.Style
+	fkeyOff               lipgloss.Style
 }{
 	border:        lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
 	borderFocused: lipgloss.NewStyle().Foreground(lipgloss.Color("6")),
@@ -145,4 +148,10 @@ var styles = struct {
 	dirty:         lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
 	bad:           lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	help:          lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
+	notice:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
+	failure:       lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
+	busy:          lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
+	fkeyNum:       lipgloss.NewStyle().Foreground(lipgloss.Color("15")),
+	fkeyLabel:     lipgloss.NewStyle().Background(lipgloss.Color("6")).Foreground(lipgloss.Color("0")),
+	fkeyOff:       lipgloss.NewStyle().Background(lipgloss.Color("238")).Foreground(lipgloss.Color("244")),
 }

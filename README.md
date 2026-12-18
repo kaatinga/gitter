@@ -14,6 +14,38 @@ Built with [Bubble Tea v2](https://github.com/charmbracelet/bubbletea) and
 [Lip Gloss v2](https://github.com/charmbracelet/lipgloss). It only reads: git runs
 with `GIT_OPTIONAL_LOCKS=0`, so it never takes the index lock.
 
+## Commit and Push
+
+Both buttons run [`commit`](https://github.com/kaatinga/commit) in the selected
+repository: **Commit** runs `commit`, **Push** runs `commit push`. The tool
+stages every change, has Mistral write the message and commits (and pushes).
+It must be on `PATH` and find `MISTRAL_API_KEY` in the environment gitter was
+started from. It runs in the background; the result (the commit message, or the
+error) appears in the bottom line, and the repository is reloaded.
+
+Press the key or click its entry in the function key bar at the bottom, as in
+Midnight Commander:
+
+| Bar | Key | Also accepted |
+|---|---|---|
+| `⇧F6 Commit` | Shift+F6 | F14 (what Terminal.app sends for Shift+F6) |
+| `⇧F7 Push` | Shift+F7 | F15 (Terminal.app) |
+| `F5 Reload` | F5, `r` | |
+| `F10 Quit` | F10, `q` | |
+
+Commit and Push are grey while the selected repository is clean or a run is in
+progress there. They have no single-letter keys on purpose: a stray keypress
+must not commit and push.
+
+The keys are buttons 3 and 4 of the Razer Tartarus keypad, configured with
+Karabiner in [kaatinga/tarturus](https://github.com/kaatinga/tarturus): button 3
+sends Shift+F6, button 4 Shift+F7. Function keys with Shift reach the program
+in every terminal; Cmd combinations do not (Terminal.app keeps them).
+
+With the mouse on, the terminal no longer
+selects text on a plain drag: hold Option (iTerm2, Terminal.app) or Shift
+(most others) to select.
+
 ## Run
 
 ```sh
@@ -35,5 +67,7 @@ repository (submodules, nested clones).
 | `↑` `k` / `↓` `j` | move |
 | `pgup` / `pgdn` | page |
 | `g` `home` / `G` `end` | first / last |
+| Shift+F6 / Shift+F7 | Commit / Push the selected repository |
+| mouse wheel | scroll the panel under the pointer |
 | `r` `F5` | reload everything |
 | `q` `F10` `ctrl+c` | quit |

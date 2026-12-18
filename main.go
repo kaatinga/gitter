@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/kaatinga/gitter/internal/committer"
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
 	"github.com/kaatinga/gitter/internal/ui"
@@ -42,7 +43,7 @@ func run(root string, depth int) error {
 	if err != nil {
 		return err
 	}
-	m := ui.New(root, list, git.NewCLI(8))
+	m := ui.New(root, list, git.NewCLI(8), committer.New("commit"))
 	_, err = tea.NewProgram(m).Run()
 	return err
 }

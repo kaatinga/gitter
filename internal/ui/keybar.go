@@ -1,0 +1,119 @@
+package ui
+
+import (
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// Keys of Commit and Push. They match buttons 3 and 4 of the Razer Tartarus
+// keypad (see the README), so they must stay function keys with Shift: plain
+// letters would commit on a stray keypress and depend on the keyboard layout.
+const (
+	keyCommit = "shift+f6"
+	keyPush   = "shift+f7"
+
+	// Terminal.app sends Shift+F6 and Shift+F7 as the legacy F14 and F15.
+	keyCommitLegacy = "f14"
+	keyPushLegacy   = "f15"
+)
+
+// fkey is one entry of the function key bar at the bottom of the screen, as
+// in Midnight Commander. Clicking it acts as pressing the key.
+type fkey struct {
+	name  string // as shown: "⇧F6"
+	label string
+	key   tea.Key // the key a click presses
+	// enabled reports whether the entry is active; nil means always.
+	enabled func(Model) bool
+}
+
+var fkeys = []fkey{
+	{name: "⇧F6", label: "Commit", key: tea.Key{Code: tea.KeyF6, Mod: tea.ModShift}, enabled: Model.canRun},
+	{name: "⇧F7", label: "Push", key: tea.Key{Code: tea.KeyF7, Mod: tea.ModShift}, enabled: Model.canRun},
+	{name: "F5", label: "Reload", key: tea.Key{Code: tea.KeyF5}},
+	{name: "F10", label: "Quit", key: tea.Key{Code: tea.KeyF10}},
+}
+
+// fkeyLabelW is the width of every label cell, so the bar does not jump when
+// an entry turns on or off.
+const fkeyLabelW = 8
+
+// canRun reports whether Commit and Push would do something now: the
+// selected repository has changes and no run is in progress there.
+func (m Model) canRun() bool {
+	r, ok := m.selected()
+	return ok && m.showChanges() && m.running[r.Path] == actionNone
+}
+
+// keybar renders the function key bar and returns where each entry lies,
+// counted from column 0 of the screen.
+func (m Model) keybar() (string, []span) {
+	var b strings.Builder
+	spans := make([]span, 0, len(fkeys))
+	x := 0
+	for i, k := range fkeys {
+		if i > 0 {
+			b.WriteByte(' ')
+			x++
+		}
+		label := styles.fkeyLabel
+		if k.enabled != nil && !k.enabled(m) {
+			label = styles.fkeyOff
+		}
+		s := styles.fkeyNum.Render(k.name) + label.Render(pad(" "+k.label, fkeyLabelW))
+		w := ansi.StringWidth(s)
+		spans = append(spans, span{from: x, to: x + w, idx: i})
+		b.WriteString(s)
+		x += w
+	}
+	return b.String(), spans
+}
+
+// bottomLine is the function key bar with, on its right, the runs in
+// progress or else the result of the last one.
+func (m Model) bottomLine() string {
+	bar, _ := m.keybar()
+	rest := m.width - ansi.StringWidth(bar)
+	if rest < 4 {
+		return ansi.Truncate(bar, m.width, "")
+	}
+	var note string
+	switch {
+	case len(m.running) > 0:
+		note = styles.busy.Render(ansi.Truncate("  "+m.runningText(), rest, "…"))
+	case m.notice != "" && m.noticeFailed:
+		note = styles.failure.Render(ansi.Truncate("  "+m.notice, rest, "…"))
+	case m.notice != "":
+		note = styles.notice.Render(ansi.Truncate("  "+m.notice, rest, "…"))
+	}
+	return bar + pad(note, rest)
+}
+
+// runningText lists the runs in progress: "bcm: committing… · mon: pushing…".
+func (m Model) runningText() string {
+	parts := make([]string, 0, len(m.running))
+	for _, r := range m.repos {
+		switch m.running[r.Path] {
+		case actionCommit:
+			parts = append(parts, r.Name+": committing…")
+		case actionPush:
+			parts = append(parts, r.Name+": committing and pushing…")
+		}
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, " · ")
+}
+
+// clickKeybar presses the function key under column x.
+func (m Model) clickKeybar(x int) (Model, tea.Cmd) {
+	_, spans := m.keybar()
+	for _, s := range spans {
+		if x >= s.from && x < s.to {
+			return m.key(tea.KeyPressMsg(fkeys[s.idx].key))
+		}
+	}
+	return m, nil
+}

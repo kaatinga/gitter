@@ -60,10 +60,15 @@ type logMsg struct {
 
 // Model is the Bubble Tea model of the whole screen.
 type Model struct {
-	root  string
-	repos []repos.Repo
-	git   Inspector
-	state map[string]*repoState
+	root      string
+	repos     []repos.Repo
+	git       Inspector
+	committer Committer
+	state     map[string]*repoState
+	running   map[string]action // repository path → commit tool run in progress
+
+	notice       string // result of the last action, shown in the bottom line
+	noticeFailed bool
 
 	focus                   focus
 	repoSc, changeSc, logSc scroll
@@ -71,8 +76,12 @@ type Model struct {
 }
 
 // New returns the model for the repositories found below root.
-func New(root string, list []repos.Repo, g Inspector) Model {
-	m := Model{root: root, repos: list, git: g, state: make(map[string]*repoState)}
+func New(root string, list []repos.Repo, g Inspector, c Committer) Model {
+	m := Model{
+		root: root, repos: list, git: g, committer: c,
+		state:   make(map[string]*repoState),
+		running: make(map[string]action),
+	}
 	for _, r := range list {
 		m.state[r.Path] = &repoState{}
 	}
@@ -172,6 +181,15 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case actionDoneMsg:
+		return m.finish(msg)
+
+	case tea.MouseClickMsg:
+		return m.click(msg)
+
+	case tea.MouseWheelMsg:
+		return m.wheel(msg)
+
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
@@ -196,6 +214,10 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.cycleFocus(1)
 		}
 		return m, nil
+	case keyCommit, keyCommitLegacy:
+		return m.start(actionCommit)
+	case keyPush, keyPushLegacy:
+		return m.start(actionPush)
 	case "r", "f5":
 		for _, r := range m.repos {
 			m.state[r.Path] = &repoState{}
@@ -224,13 +246,20 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 
 	if m.focus == focusRepos && sc.cursor != before {
-		m.changeSc, m.logSc = scroll{}, scroll{}
-		if st := m.selectedState(); st != nil && !st.commitsLoaded {
-			r, _ := m.selected()
-			return m, m.loadLog(r.Path)
-		}
+		return m, m.repoChanged()
 	}
 	return m, nil
+}
+
+// repoChanged resets the right side after another repository was selected
+// and loads its log if needed.
+func (m *Model) repoChanged() tea.Cmd {
+	m.changeSc, m.logSc = scroll{}, scroll{}
+	if st := m.selectedState(); st != nil && !st.commitsLoaded {
+		r, _ := m.selected()
+		return m.loadLog(r.Path)
+	}
+	return nil
 }
 
 // focused returns the scroll state of the focused pane, its row count and
@@ -302,6 +331,7 @@ func (m Model) layout() layout {
 func (m Model) View() tea.View {
 	v := tea.NewView(m.screen())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "gitter · " + filepath.Base(m.root)
 	return v
 }
@@ -339,8 +369,7 @@ func (m Model) screen() string {
 	}.render(&m.logSc, l.rightW, l.bodyH-l.changesH))
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, lipgloss.JoinVertical(lipgloss.Left, right...))
-	help := styles.help.Render(pad(" tab focus · ↑↓ move · pgup/pgdn page · g/G ends · r refresh · q quit", m.width))
-	return body + "\n" + help
+	return body + "\n" + m.bottomLine()
 }
 
 func (m Model) repoRows() []row {
