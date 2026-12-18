@@ -1,0 +1,48 @@
+// Command gitter is a two-panel terminal UI for the git repositories below a
+// workspace folder.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/kaatinga/gitter/internal/git"
+	"github.com/kaatinga/gitter/internal/repos"
+	"github.com/kaatinga/gitter/internal/ui"
+)
+
+func main() {
+	depth := flag.Int("depth", 4, "how many folder levels below the root to search for repositories")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: gitter [-depth n] [folder]\n\n")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+
+	root := "."
+	if flag.NArg() > 0 {
+		root = flag.Arg(0)
+	}
+	if err := run(root, *depth); err != nil {
+		fmt.Fprintln(os.Stderr, "gitter:", err)
+		os.Exit(1)
+	}
+}
+
+func run(root string, depth int) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	list, err := repos.Discover(root, depth)
+	if err != nil {
+		return err
+	}
+	m := ui.New(root, list, git.NewCLI(8))
+	_, err = tea.NewProgram(m).Run()
+	return err
+}
