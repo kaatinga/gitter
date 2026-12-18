@@ -24,6 +24,24 @@ type fakePull struct {
 	out   string
 	err   error
 	after *git.Status
+
+	// MergeUpstream's answer, for a pull that diverged.
+	upstream   string
+	mergeOut   string
+	mergeErr   error
+	afterMerge *git.Status
+}
+
+var errDiverged = errors.New("git pull: exit status 128")
+
+const divergedOut = "hint: You have divergent branches and need to specify how to reconcile them.\nfatal: Need to specify how to reconcile divergent branches."
+
+func (f fakeGit) MergeUpstream(_ context.Context, dir string) (string, string, error) {
+	p := f.pulls[dir]
+	if p.afterMerge != nil {
+		f.status[dir] = *p.afterMerge
+	}
+	return p.upstream, p.mergeOut, p.mergeErr
 }
 
 func (f fakeGit) Pull(_ context.Context, dir string) (string, error) {
@@ -88,6 +106,7 @@ func TestView(t *testing.T) {
 	}
 	var calls []string
 	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m = drive(t, next.(Model), m.Init())
 
@@ -137,6 +156,7 @@ func TestKeybar(t *testing.T) {
 	}}
 	var calls []string
 	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())
 
@@ -187,12 +207,14 @@ func TestKeybar(t *testing.T) {
 		t.Errorf("notice = %q failed=%v", m.notice, m.noticeFailed)
 	}
 
-	// A click on ⇧F7 Push, and Terminal.app's F14/F15.
+	// A click on ⇧F7 Push, Terminal.app's F14/F15, and plain F7 as button 4
+	// delivers it.
 	m, cmd = clickFkey(m, 1)
 	m = drive(t, m, cmd)
 	m = press(m, tea.Key{Code: tea.KeyF14})
 	m = press(m, tea.Key{Code: tea.KeyF15})
-	want := "commit /w/dirty,push /w/dirty,commit /w/dirty,push /w/dirty"
+	m = press(m, tea.Key{Code: tea.KeyF7})
+	want := "commit /w/dirty,push /w/dirty,commit /w/dirty,push /w/dirty,push /w/dirty"
 	if got := strings.Join(calls, ","); got != want {
 		t.Errorf("calls = %v\nwant    %v", got, want)
 	}
@@ -215,6 +237,7 @@ func TestRepoRowsColourInsteadOfMarker(t *testing.T) {
 	}}
 	var calls []string
 	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())
 
@@ -233,12 +256,14 @@ func TestPullAll(t *testing.T) {
 	list := []repos.Repo{
 		{Name: "a", Path: "/w/a"}, {Name: "b", Path: "/w/b"},
 		{Name: "c", Path: "/w/c"}, {Name: "local", Path: "/w/local"},
+		{Name: "m1", Path: "/w/m1"}, {Name: "m2", Path: "/w/m2"}, {Name: "m3", Path: "/w/m3"},
 	}
 	tracked := git.Status{Branch: "main...origin/main"}
 	g := fakeGit{
 		status: map[string]git.Status{
 			"/w/a": tracked, "/w/b": tracked, "/w/c": tracked,
 			"/w/local": {Branch: "main"},
+			"/w/m1":    tracked, "/w/m2": tracked, "/w/m3": tracked,
 		},
 		pulls: map[string]fakePull{
 			"/w/a": {out: "Updating 1..2\nFast-forward\n f.go | 2 +-"},
@@ -248,22 +273,33 @@ func TestPullAll(t *testing.T) {
 				after: &git.Status{Branch: "main...origin/main [ahead 1, behind 1]", Changes: []git.Change{{X: 'U', Y: 'U', Path: "f.go"}}},
 			},
 			"/w/c": {out: "fatal: unable to access 'https://example.com/c.git/': Could not resolve host", err: errors.New("git pull: exit status 128")},
+			// Diverged: m1 and m3 merge cleanly, m2 conflicts.
+			"/w/m1": {out: divergedOut, err: errDiverged, upstream: "origin/main", mergeOut: "gitter: merged go.mod: the two sides changed different modules\nMerge made by the 'ort' strategy."},
+			"/w/m3": {out: divergedOut, err: errDiverged, upstream: "origin/dev", mergeOut: "Merge made by the 'ort' strategy."},
+			"/w/m2": {
+				out: divergedOut, err: errDiverged, upstream: "origin/main",
+				mergeOut:   "CONFLICT (content): Merge conflict in f.go\nAutomatic merge failed; fix conflicts and then commit the result.",
+				mergeErr:   errors.New("git merge: exit status 1"),
+				afterMerge: &git.Status{Branch: "main...origin/main [ahead 1, behind 1]", Changes: []git.Change{{X: 'U', Y: 'U', Path: "f.go"}}},
+			},
 		},
 	}
 	var calls []string
 	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	m = drive(t, next.(Model), m.Init())
 
-	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyF8, Mod: tea.ModShift})
+	// Plain F8, as button 5 delivers it.
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyF8})
 	m = next.(Model)
-	if m.pull == nil || m.pull.total != 3 || m.pull.skipped != 1 {
+	if m.pull == nil || m.pull.total != 6 || m.pull.skipped != 1 {
 		t.Fatalf("pull run = %+v", m.pull)
 	}
 	if m.canPull() || m.canRun() {
 		t.Error("Pull all or Commit allowed while Pull all runs")
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "pulling… 0/3") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "pulling… 0/6") {
 		t.Error("progress not shown")
 	}
 	m = drive(t, m, cmd)
@@ -271,7 +307,8 @@ func TestPullAll(t *testing.T) {
 	if m.pull != nil {
 		t.Fatal("Pull all did not finish")
 	}
-	want := "pull all: 1 updated · 0 up to date · 1 conflict · 1 failed · 1 skipped"
+	want := "pull all: 1 updated · 0 up to date · 2 conflicts · 1 failed · 1 skipped" +
+		" · git merge --no-edit origin/dev: m3 · git merge --no-edit origin/main: m1 · go.mod merged by module: m1"
 	if m.notice != want || !m.noticeFailed {
 		t.Errorf("notice = %q (failed=%v), want %q", m.notice, m.noticeFailed, want)
 	}
@@ -283,8 +320,14 @@ func TestPullAll(t *testing.T) {
 	if rows[2].styled != " "+styles.bad.Render("c") {
 		t.Errorf("failed repo not red: %q", rows[2].styled)
 	}
-	if rows[0].styled != " a" || rows[3].styled != " local" {
-		t.Errorf("rows = %q, %q", rows[0].styled, rows[3].styled)
+	if rows[0].styled != " a" || rows[3].styled != " local" || rows[4].styled != " m1" {
+		t.Errorf("rows = %q, %q, %q", rows[0].styled, rows[3].styled, rows[4].styled)
+	}
+	if rows[5].styled != " "+styles.conflict.Render("m2") {
+		t.Errorf("merge conflict not red: %q", rows[5].styled)
+	}
+	if st := m.state["/w/m1"]; st.pullErr != nil {
+		t.Errorf("merged repository kept a pull error: %v", st.pullErr)
 	}
 
 	// Selecting c shows git's message in the Pull failed panel.
@@ -300,5 +343,98 @@ func TestPullAll(t *testing.T) {
 		if w := ansi.StringWidth(l); w != 120 {
 			t.Errorf("line %d is %d wide", i, w)
 		}
+	}
+}
+
+func TestFilters(t *testing.T) {
+	list := []repos.Repo{
+		{Name: "a", Path: "/w/a"}, {Name: "b", Path: "/w/b"},
+		{Name: "c", Path: "/w/c"}, {Name: "d", Path: "/w/d"},
+	}
+	g := fakeGit{status: map[string]git.Status{
+		"/w/b": {Changes: []git.Change{{X: ' ', Y: 'M', Path: "x.go"}}},
+		"/w/c": {Changes: []git.Change{{X: 'U', Y: 'U', Path: "y.go"}}},
+		"/w/d": {Changes: []git.Change{{X: '?', Y: '?', Path: "z"}}},
+	}}
+	var calls []string
+	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	m = drive(t, next.(Model), m.Init())
+
+	names := func() string {
+		var out []string
+		for _, r := range m.repoRows() {
+			out = append(out, strings.TrimSpace(r.plain))
+		}
+		return strings.Join(out, ",")
+	}
+	lines := func() []string { return strings.Split(ansi.Strip(m.View().Content), "\n") }
+
+	// updated is the default and lists repositories with changes.
+	if m.filter != filterChanged || names() != "b,c,d" {
+		t.Fatalf("default: filter %v, list %q", m.filter, names())
+	}
+	if !strings.Contains(lines()[1], " all   updated   issues ") {
+		t.Errorf("toolbar line = %q", lines()[1])
+	}
+
+	// Select d, then switch to issues by clicking: only c is listed.
+	for range 2 {
+		next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		m = drive(t, next.(Model), cmd)
+	}
+	if r, _ := m.selected(); r.Name != "d" {
+		t.Fatalf("selected %q", r.Name)
+	}
+	_, spans := m.filterBar()
+	next, cmd := m.Update(tea.MouseClickMsg{X: 1 + (spans[2].from+spans[2].to)/2, Y: 1, Button: tea.MouseLeft})
+	m = drive(t, next.(Model), cmd)
+	if m.filter != filterIssues || names() != "c" {
+		t.Fatalf("issues: filter %v, list %q", m.filter, names())
+	}
+	if r, _ := m.selected(); r.Name != "c" {
+		t.Errorf("issues: selected %q", r.Name)
+	}
+
+	// 1 lists all, and the cursor goes back to d, the repository chosen last.
+	next, cmd = m.Update(tea.KeyPressMsg{Code: '1', Text: "1"})
+	m = drive(t, next.(Model), cmd)
+	if names() != "a,b,c,d" {
+		t.Fatalf("all: %q", names())
+	}
+	if r, _ := m.selected(); r.Name != "d" {
+		t.Errorf("all: selected %q, want d", r.Name)
+	}
+
+	// A repository that turns clean leaves updated; the cursor moves on.
+	next, cmd = m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	m = drive(t, next.(Model), cmd)
+	g.status["/w/d"] = git.Status{}
+	next, cmd = m.Update(statusMsg{path: "/w/d"})
+	m = drive(t, next.(Model), cmd)
+	if names() != "b,c" {
+		t.Fatalf("after d turned clean: %q", names())
+	}
+	if _, ok := m.selected(); !ok {
+		t.Error("nothing selected after the list shrank")
+	}
+
+	// An empty list says why and draws without a selection.
+	next, cmd = m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	m = drive(t, next.(Model), cmd)
+	g.status["/w/c"] = git.Status{}
+	next, cmd = m.Update(statusMsg{path: "/w/c"})
+	m = drive(t, next.(Model), cmd)
+	v := ansi.Strip(m.View().Content)
+	if !strings.Contains(v, "no merge conflicts") || !strings.Contains(v, "no repository selected") {
+		t.Errorf("empty issues view:\n%s", v)
+	}
+	for i, l := range strings.Split(m.View().Content, "\n") {
+		if w := ansi.StringWidth(l); w != 100 {
+			t.Errorf("line %d is %d wide", i, w)
+		}
+	}
+	if len(strings.Split(m.View().Content, "\n")) != 20 {
+		t.Error("frame is not 20 lines")
 	}
 }

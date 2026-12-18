@@ -102,12 +102,19 @@ func (m Model) finish(msg actionDoneMsg) (Model, tea.Cmd) {
 }
 
 // click handles a left click: an entry of the function key bar acts as its
-// key.
+// key, a filter button switches the list.
 func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
-	if msg.Button != tea.MouseLeft || msg.Y != m.height-1 {
+	if msg.Button != tea.MouseLeft {
 		return m, nil
 	}
-	return m.clickKeybar(msg.X)
+	if msg.Y == m.height-1 {
+		return m.clickKeybar(msg.X)
+	}
+	// The filter toolbar is the first inner line of the left panel.
+	if l := m.layout(); msg.Y == 1 && msg.X > 0 && msg.X < l.leftW-1 {
+		return m.clickFilter(msg.X - 1)
+	}
+	return m, nil
 }
 
 // wheel scrolls the pane under the pointer.
@@ -126,11 +133,7 @@ func (m Model) wheel(msg tea.MouseWheelMsg) (Model, tea.Cmd) {
 	st := m.selectedState()
 	switch {
 	case msg.X < l.leftW:
-		before := m.repoSc.cursor
-		m.repoSc.move(delta, len(m.repos))
-		if m.repoSc.cursor != before {
-			return m, m.repoChanged()
-		}
+		m.repoSc.move(delta, len(m.visible()))
 	case st == nil:
 	case msg.Y < l.changesH:
 		m.changeSc.move(delta, len(st.status.Changes))

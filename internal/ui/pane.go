@@ -48,14 +48,24 @@ type pane struct {
 	rows     []row
 	empty    string // shown when rows is empty
 	focused  bool
-	noCursor bool // a read-only panel: no cursor bar
+	noCursor bool   // a read-only panel: no cursor bar
+	toolbar  string // optional first line, set off from the rows by a rule
 }
+
+// toolbarLines is how many inner lines a toolbar takes: itself and the rule.
+const toolbarLines = 2
 
 func (p pane) render(sc *scroll, w, h int) string {
 	if w < 4 || h < 3 {
 		return ""
 	}
 	iw, ih := w-2, h-2
+	if p.toolbar != "" {
+		ih -= toolbarLines
+	}
+	if ih < 1 {
+		return ""
+	}
 	sc.fit(len(p.rows), ih)
 
 	border := styles.border
@@ -78,6 +88,10 @@ func (p pane) render(sc *scroll, w, h int) string {
 	b.WriteByte('\n')
 
 	side := border.Render("│")
+	if p.toolbar != "" {
+		b.WriteString(side + pad(ansi.Truncate(p.toolbar, iw, ""), iw) + side + "\n")
+		b.WriteString(border.Render("├"+strings.Repeat("─", iw)+"┤") + "\n")
+	}
 	for i := range ih {
 		idx := sc.offset + i
 		var line string
@@ -129,6 +143,7 @@ var styles = struct {
 	untracked, dirty, bad lipgloss.Style
 	help, notice, failure lipgloss.Style
 	busy, conflict        lipgloss.Style
+	filterOn, filterOff   lipgloss.Style
 	fkeyNum, fkeyLabel    lipgloss.Style
 	fkeyOff               lipgloss.Style
 }{
@@ -152,6 +167,8 @@ var styles = struct {
 	notice:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
 	failure:       lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	busy:          lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
+	filterOn:      lipgloss.NewStyle().Background(lipgloss.Color("6")).Foreground(lipgloss.Color("0")),
+	filterOff:     lipgloss.NewStyle().Background(lipgloss.Color("238")).Foreground(lipgloss.Color("250")),
 	conflict:      lipgloss.NewStyle().Background(lipgloss.Color("9")).Foreground(lipgloss.Color("0")), // red, inverted
 	fkeyNum:       lipgloss.NewStyle().Foreground(lipgloss.Color("15")),
 	fkeyLabel:     lipgloss.NewStyle().Background(lipgloss.Color("6")).Foreground(lipgloss.Color("0")),

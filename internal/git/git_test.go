@@ -171,3 +171,78 @@ func TestPullConflict(t *testing.T) {
 		t.Fatalf("pull a: err=%v out=%q", err, out)
 	}
 }
+
+// TestDivergedMerge: with no pull.rebase/pull.ff set, a pull of diverged
+// branches fails; merging the upstream then succeeds when the changes do not
+// overlap and leaves a conflict when they do.
+func TestDivergedMerge(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	for _, v := range []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@example.com"} {
+		k, val, _ := strings.Cut(v, "=")
+		t.Setenv(k, val)
+	}
+	gitIn := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(path, s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// setup returns a clone b that diverged from the remote: a pushed a change
+	// to aFile, b committed one to bFile.
+	setup := func(aFile, bFile string) string {
+		base := t.TempDir()
+		remote, a, b := filepath.Join(base, "r.git"), filepath.Join(base, "a"), filepath.Join(base, "b")
+		gitIn(base, "init", "-q", "--bare", "-b", "main", remote)
+		gitIn(base, "clone", "-q", remote, a)
+		write(filepath.Join(a, "f.txt"), "one\n")
+		gitIn(a, "add", ".")
+		gitIn(a, "commit", "-q", "-m", "one")
+		gitIn(a, "push", "-q", "origin", "main")
+		gitIn(base, "clone", "-q", remote, b)
+		write(filepath.Join(a, aFile), "from a\n")
+		gitIn(a, "add", ".")
+		gitIn(a, "commit", "-q", "-m", "a")
+		gitIn(a, "push", "-q", "origin", "main")
+		write(filepath.Join(b, bFile), "from b\n")
+		gitIn(b, "add", ".")
+		gitIn(b, "commit", "-q", "-m", "b")
+		return b
+	}
+	cli := NewCLI(2)
+	ctx := context.Background()
+
+	b := setup("a.txt", "b.txt")
+	out, err := cli.Pull(ctx, b)
+	if err == nil || !Diverged(out) {
+		t.Fatalf("pull of diverged branches: err=%v out=%q", err, out)
+	}
+	up, out, err := cli.MergeUpstream(ctx, b)
+	if err != nil || up != "origin/main" {
+		t.Fatalf("merge: upstream=%q err=%v out=%q", up, err, out)
+	}
+	if st, _ := cli.Status(ctx, b); len(st.Changes) != 0 || strings.Contains(st.Branch, "behind") {
+		t.Errorf("after merge: %+v", st)
+	}
+
+	b = setup("f.txt", "f.txt")
+	if out, err := cli.Pull(ctx, b); err == nil || !Diverged(out) {
+		t.Fatalf("pull: err=%v out=%q", err, out)
+	}
+	_, out, err = cli.MergeUpstream(ctx, b)
+	if err == nil || !strings.Contains(out, "CONFLICT") {
+		t.Fatalf("conflicting merge: err=%v out=%q", err, out)
+	}
+	if st, _ := cli.Status(ctx, b); !st.Conflicted() {
+		t.Errorf("conflict not in status: %+v", st)
+	}
+}

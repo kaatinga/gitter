@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
@@ -74,6 +75,9 @@ type Model struct {
 	notice       string // result of the last action, shown in the bottom line
 	noticeFailed bool
 
+	filter  filter // which repositories the left panel lists
+	selPath string // the repository the user last selected
+
 	focus                   focus
 	repoSc, changeSc, logSc scroll
 	width, height           int
@@ -85,6 +89,7 @@ func New(root string, list []repos.Repo, g Inspector, p Puller, c Committer) Mod
 		root: root, repos: list, git: g, puller: p, committer: c,
 		state:   make(map[string]*repoState),
 		running: make(map[string]action),
+		filter:  filterChanged,
 	}
 	for _, r := range list {
 		m.state[r.Path] = &repoState{}
@@ -127,11 +132,14 @@ func (m Model) loadLog(path string) tea.Cmd {
 	}
 }
 
+// selected returns the repository under the cursor of the left panel; there
+// is none when the filter lists nothing.
 func (m Model) selected() (repos.Repo, bool) {
-	if len(m.repos) == 0 {
+	v := m.visible()
+	if len(v) == 0 {
 		return repos.Repo{}, false
 	}
-	return m.repos[max(0, min(len(m.repos)-1, m.repoSc.cursor))], true
+	return m.repos[v[max(0, min(len(v)-1, m.repoSc.cursor))]], true
 }
 
 func (m Model) selectedState() *repoState {
@@ -150,7 +158,30 @@ func (m Model) showChanges() bool {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before, _ := m.selected()
+	cursor := m.repoSc.cursor
 	next, cmd := m.update(msg)
+
+	// The list can change under the cursor: a filter switch, a repository
+	// turning clean or conflicted. Unless the user moved the cursor, keep it
+	// on the repository they chose, if it is still listed.
+	if next.repoSc.cursor != cursor {
+		if r, ok := next.selected(); ok {
+			next.selPath = r.Path
+		}
+	} else if i := next.indexOf(next.selPath); i >= 0 {
+		next.repoSc.cursor = i
+	}
+	after, ok := next.selected()
+	if ok && next.selPath == "" {
+		next.selPath = after.Path
+	}
+	if after.Path != before.Path {
+		next.changeSc, next.logSc = scroll{}, scroll{}
+		if st := next.selectedState(); st != nil && !st.commitsLoaded {
+			cmd = tea.Batch(cmd, next.loadLog(after.Path))
+		}
+	}
 	next.fitAll()
 	return next, cmd
 }
@@ -160,7 +191,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) fitAll() {
 	m.fixFocus()
 	l := m.layout()
-	m.repoSc.fit(len(m.repos), l.bodyH-2)
+	m.repoSc.fit(len(m.visible()), l.bodyH-2-toolbarLines)
 	if st := m.selectedState(); st != nil {
 		m.changeSc.fit(len(st.status.Changes), l.changesH-2)
 		m.logSc.fit(len(st.commits), l.commitsH-2)
@@ -223,10 +254,16 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil
 	case keyCommit, keyCommitLegacy:
 		return m.start(actionCommit)
-	case keyPush, keyPushLegacy:
+	case keyPush, keyPushLegacy, keyPushFn:
 		return m.start(actionPush)
-	case keyPullAll, keyPullAllLegacy:
+	case keyPullAll, keyPullAllLegacy, keyPullAllFn:
 		return m.startPull()
+	case "1", "2", "3":
+		for _, fb := range filterButtons {
+			if fb.key == msg.String() {
+				return m.setFilter(fb.f)
+			}
+		}
 	case "r", "f5":
 		for _, r := range m.repos {
 			m.state[r.Path] = &repoState{}
@@ -238,7 +275,6 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if sc == nil {
 		return m, nil
 	}
-	before := sc.cursor
 	switch msg.String() {
 	case "up", "k":
 		sc.move(-1, n)
@@ -254,21 +290,7 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		sc.move(n, n)
 	}
 
-	if m.focus == focusRepos && sc.cursor != before {
-		return m, m.repoChanged()
-	}
 	return m, nil
-}
-
-// repoChanged resets the right side after another repository was selected
-// and loads its log if needed.
-func (m *Model) repoChanged() tea.Cmd {
-	m.changeSc, m.logSc = scroll{}, scroll{}
-	if st := m.selectedState(); st != nil && !st.commitsLoaded {
-		r, _ := m.selected()
-		return m.loadLog(r.Path)
-	}
-	return nil
 }
 
 // focused returns the scroll state of the focused pane, its row count and
@@ -278,7 +300,7 @@ func (m *Model) focused() (*scroll, int, int) {
 	st := m.selectedState()
 	switch m.focus {
 	case focusRepos:
-		return &m.repoSc, len(m.repos), max(1, l.bodyH-2)
+		return &m.repoSc, len(m.visible()), max(1, l.bodyH-2-toolbarLines)
 	case focusChanges:
 		if st == nil {
 			return nil, 0, 0
@@ -323,13 +345,15 @@ type layout struct {
 }
 
 func (m Model) layout() layout {
-	l := layout{bodyH: max(0, m.height-1)} // last line: key help
+	l := layout{bodyH: max(0, m.height-bottomLines)}
 
 	longest := 0
 	for _, r := range m.repos {
 		longest = max(longest, len(r.Name))
 	}
-	l.leftW = min(max(longest+3, 24), m.width/3) // borders and a leading space
+	bar, _ := m.filterBar()
+	inner := max(longest+1, ansi.StringWidth(bar)) // a leading space before names
+	l.leftW = min(inner+2, m.width/3)
 	l.rightW = max(0, m.width-l.leftW)
 
 	if st := m.selectedState(); st != nil && len(st.status.Changes) > 0 {
@@ -363,15 +387,26 @@ func (m Model) screen() string {
 	}
 	l := m.layout()
 
+	bar, _ := m.filterBar()
 	left := pane{
 		title:   filepath.Base(m.root),
+		toolbar: bar,
 		rows:    m.repoRows(),
+		empty:   m.listEmpty(),
 		focused: m.focus == focusRepos,
 	}.render(&m.repoSc, l.leftW, l.bodyH)
 
 	var right []string
 	st := m.selectedState()
-	r, _ := m.selected()
+	r, ok := m.selected()
+	if !ok {
+		right = append(right, pane{
+			title: "Commits",
+			empty: "no repository selected",
+		}.render(&m.logSc, l.rightW, l.bodyH))
+		body := lipgloss.JoinHorizontal(lipgloss.Top, left, lipgloss.JoinVertical(lipgloss.Left, right...))
+		return body + "\n" + m.bottomLines()
+	}
 	if l.changesH > 0 {
 		right = append(right, pane{
 			title:   fmt.Sprintf("Changes (%d)", len(st.status.Changes)),
@@ -398,15 +433,17 @@ func (m Model) screen() string {
 	}.render(&m.logSc, l.rightW, l.commitsH))
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, lipgloss.JoinVertical(lipgloss.Left, right...))
-	return body + "\n" + m.bottomLine()
+	return body + "\n" + m.bottomLines()
 }
 
 // repoRows colours each name by the repository's state: a merge conflict
 // inverted on red, a failed pull or an unreadable status in red, changes
 // inverted on light blue, not read yet dim, clean in the normal colour.
 func (m Model) repoRows() []row {
-	rows := make([]row, len(m.repos))
-	for i, r := range m.repos {
+	v := m.visible()
+	rows := make([]row, len(v))
+	for i, ri := range v {
+		r := m.repos[ri]
 		st := m.state[r.Path]
 		style := lipgloss.NewStyle()
 		switch {

@@ -3,15 +3,22 @@ package ui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/kaatinga/gitter/internal/automerge"
+	"github.com/kaatinga/gitter/internal/git"
 )
 
 // Puller fetches and integrates the remote changes of a repository.
 type Puller interface {
 	Pull(ctx context.Context, dir string) (string, error)
+	// MergeUpstream merges the remote branch the current branch tracks and
+	// returns its name.
+	MergeUpstream(ctx context.Context, dir string) (upstream, out string, err error)
 }
 
 // pullTimeout bounds the pull of one repository.
@@ -26,12 +33,15 @@ type pullRun struct {
 	total, done                int
 	updated, upToDate          int
 	conflicts, failed, skipped int
+	merged                     map[string][]string // upstream → names of repositories merged with it
+	byModule                   []string            // repositories whose go.mod gitter merged module by module
 }
 
 type pullDoneMsg struct {
-	path string
-	out  string
-	err  error
+	path     string
+	out      string
+	err      error
+	upstream string // set when the pull fell back to merging it
 }
 
 // canPull reports whether Pull all may start: nothing else runs.
@@ -45,7 +55,7 @@ func (m Model) startPull() (Model, tea.Cmd) {
 	if !m.canPull() {
 		return m, nil
 	}
-	run := &pullRun{}
+	run := &pullRun{merged: make(map[string][]string)}
 	var cmds []tea.Cmd
 	p := m.puller
 	for _, r := range m.repos {
@@ -59,7 +69,14 @@ func (m Model) startPull() (Model, tea.Cmd) {
 			ctx, cancel := context.WithTimeout(context.Background(), pullTimeout)
 			defer cancel()
 			out, err := p.Pull(ctx, path)
-			return pullDoneMsg{path: path, out: out, err: err}
+			if err == nil || !git.Diverged(out) {
+				return pullDoneMsg{path: path, out: out, err: err}
+			}
+			// Both sides have commits and git was not told how to
+			// reconcile them; it has fetched already. Merge the upstream:
+			// fine when the changes do not overlap, a conflict otherwise.
+			up, mout, merr := p.MergeUpstream(ctx, path)
+			return pullDoneMsg{path: path, out: out + "\n" + mout, err: merr, upstream: up}
 		})
 	}
 	m.notice, m.noticeFailed = "", false
@@ -80,7 +97,18 @@ func (m Model) finishPull(msg pullDoneMsg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	run.done++
+	name := msg.path
+	for _, r := range m.repos {
+		if r.Path == msg.path {
+			name = r.Name
+		}
+	}
+	if msg.err == nil && strings.Contains(msg.out, automerge.Marker) {
+		run.byModule = append(run.byModule, name)
+	}
 	switch {
+	case msg.upstream != "" && msg.err == nil:
+		run.merged[msg.upstream] = append(run.merged[msg.upstream], name)
 	case msg.err != nil && strings.Contains(msg.out, "CONFLICT"):
 		run.conflicts++
 	case msg.err != nil:
@@ -121,6 +149,21 @@ func (r *pullRun) summary() string {
 	}
 	if r.skipped > 0 {
 		parts = append(parts, fmt.Sprintf("%d skipped", r.skipped))
+	}
+	// Name the merges: they made commits the user did not ask for one by one.
+	ups := make([]string, 0, len(r.merged))
+	for up := range r.merged {
+		ups = append(ups, up)
+	}
+	slices.Sort(ups)
+	for _, up := range ups {
+		names := r.merged[up]
+		slices.Sort(names)
+		parts = append(parts, fmt.Sprintf("git merge --no-edit %s: %s", up, strings.Join(names, ", ")))
+	}
+	if len(r.byModule) > 0 {
+		slices.Sort(r.byModule)
+		parts = append(parts, "go.mod merged by module: "+strings.Join(r.byModule, ", "))
 	}
 	return "pull all: " + strings.Join(parts, " · ")
 }

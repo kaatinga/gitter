@@ -62,8 +62,17 @@ type Commit struct {
 // CLI runs the git binary. Its methods are safe for concurrent use; at most
 // the configured number of git processes run at once.
 type CLI struct {
-	slots chan struct{}
+	slots     chan struct{}
+	mergeArgs []string // `-c` settings for the commands that merge
 }
+
+// SetMergeArgs sets git `-c` settings used by Pull and MergeUpstream, such as
+// the merge drivers of package automerge.
+func (c *CLI) SetMergeArgs(args []string) { c.mergeArgs = args }
+
+// histogram lines changes up better than git's default diff, which gives
+// fewer false conflicts where code moved; it never decides between sides.
+var histogram = []string{"-X", "diff-algorithm=histogram"}
 
 // NewCLI returns a CLI that runs up to parallel git processes at a time.
 func NewCLI(parallel int) *CLI {
@@ -100,11 +109,40 @@ func (c *CLI) Log(ctx context.Context, dir string, limit int) ([]Commit, error) 
 	return parseLog(out), nil
 }
 
-// Pull runs `git pull` in dir and returns its output. It never waits for a
-// person: no merge-commit editor, no credential prompt, and no controlling
-// terminal, so ssh fails instead of asking for a passphrase over the screen.
-// A conflict leaves the merge or rebase in progress, as on the command line.
+// Pull runs `git pull --no-edit` in dir and returns its output. A conflict
+// leaves the merge or rebase in progress, as on the command line.
 func (c *CLI) Pull(ctx context.Context, dir string) (string, error) {
+	return c.unattended(ctx, dir, append([]string{"pull", "--no-edit"}, histogram...)...)
+}
+
+// Diverged reports whether a failed pull stopped because the local and the
+// remote branch both have commits of their own: git fetched the remote
+// changes but was not told whether to merge or rebase, or may only
+// fast-forward.
+func Diverged(pullOutput string) bool {
+	return strings.Contains(pullOutput, "Need to specify how to reconcile divergent branches") ||
+		strings.Contains(pullOutput, "Not possible to fast-forward")
+}
+
+// MergeUpstream runs `git merge --no-edit <upstream>` in dir, the upstream
+// being the remote branch the checked-out branch tracks, such as
+// origin/main. It returns that name and git's output. A conflict leaves the
+// merge in progress.
+func (c *CLI) MergeUpstream(ctx context.Context, dir string) (upstream, out string, err error) {
+	b, err := c.run(ctx, dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	if err != nil {
+		return "", "", err
+	}
+	upstream = strings.TrimSpace(string(b))
+	out, err = c.unattended(ctx, dir, append(append([]string{"merge", "--no-edit"}, histogram...), upstream)...)
+	return upstream, out, err
+}
+
+// unattended runs a git command that may change the repository and must
+// never wait for a person: no merge-commit editor, no credential prompt, and
+// no controlling terminal, so ssh fails instead of asking for a passphrase
+// over the screen.
+func (c *CLI) unattended(ctx context.Context, dir string, args ...string) (string, error) {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -112,16 +150,17 @@ func (c *CLI) Pull(ctx context.Context, dir string) (string, error) {
 	}
 	defer func() { <-c.slots }()
 
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "pull", "--no-edit")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_MERGE_AUTOEDIT=no", "LC_ALL=C")
+	full := append(append([]string{"-C", dir}, c.mergeArgs...), args...)
+	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_MERGE_AUTOEDIT=no", "GIT_EDITOR=true", "LC_ALL=C")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil && ctx.Err() != nil {
-		return text, fmt.Errorf("git pull: %w", ctx.Err())
+		return text, fmt.Errorf("git %s: %w", args[0], ctx.Err())
 	}
 	if err != nil {
-		return text, fmt.Errorf("git pull: %w", err)
+		return text, fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return text, nil
 }

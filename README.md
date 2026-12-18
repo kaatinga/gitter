@@ -3,7 +3,11 @@
 A two-panel terminal UI for git, in the spirit of Midnight Commander, for a
 workspace folder that holds many separate repositories.
 
-- **Left:** every git repository below the folder, as a flat list. Names are
+- **Left:** the git repositories below the folder, as a flat list, under a
+  filter toolbar: **all**, **updated** (uncommitted changes, the default) and
+  **issues** (unresolved merge conflicts). Click a filter or press `1`, `2`,
+  `3`. Switching keeps the cursor on the repository you chose when it is
+  listed. Names are
   coloured by state: black on red with a merge conflict, red when the last
   pull failed or the status could not be read, black on light blue with
   uncommitted changes, the normal colour when clean.
@@ -23,7 +27,7 @@ repository: **Commit** runs `commit`, **Push** runs `commit push`. The tool
 stages every change, has Mistral write the message and commits (and pushes).
 It must be on `PATH` and find `MISTRAL_API_KEY` in the environment gitter was
 started from. It runs in the background; the result (the commit message, or the
-error) appears in the bottom line, and the repository is reloaded.
+error) appears in the notification line above the key bar, and the repository is reloaded.
 
 Press the key or click its entry in the function key bar at the bottom, as in
 Midnight Commander:
@@ -31,8 +35,8 @@ Midnight Commander:
 | Bar | Key | Also accepted |
 |---|---|---|
 | `⇧F6 Commit` | Shift+F6 | F14 (what Terminal.app sends for Shift+F6) |
-| `⇧F7 Push` | Shift+F7 | F15 (Terminal.app) |
-| `⇧F8 Pull all` | Shift+F8 | F16 (Terminal.app) |
+| `⇧F7 Push` | Shift+F7 | F15 (Terminal.app), F7 |
+| `⇧F8 Pull all` | Shift+F8 | F16 (Terminal.app), F8 |
 | `F5 Reload` | F5, `r` | |
 | `F10 Quit` | F10, `q` | |
 
@@ -40,10 +44,12 @@ Commit and Push are grey while the selected repository is clean or a run is in
 progress there. They have no single-letter keys on purpose: a stray keypress
 must not commit and push.
 
-The keys are buttons 3 and 4 of the Razer Tartarus keypad, configured with
+The keys are buttons 3, 4 and 5 of the Razer Tartarus keypad, configured with
 Karabiner in [kaatinga/tarturus](https://github.com/kaatinga/tarturus): button 3
-sends Shift+F6 (Commit), button 4 Shift+F7 (Push), button 5 Shift+F8 (Pull all). Function keys with Shift reach the program
-in every terminal; Cmd combinations do not (Terminal.app keeps them).
+sends Shift+F6 (Commit), button 4 fn+Shift+F7 (Push), button 5 fn+Shift+F8
+(Pull all). The fn keeps macOS from turning F7 and F8 into media keys;
+Terminal.app then drops the Shift, so gitter also takes plain F7 and F8. Cmd
+combinations never reach a terminal program (Terminal.app keeps them).
 
 With the mouse on, the terminal no longer
 selects text on a plain drag: hold Option (iTerm2, Terminal.app) or Shift
@@ -52,10 +58,45 @@ selects text on a plain drag: hold Option (iTerm2, Terminal.app) or Shift
 ## Pull all
 
 Runs `git pull --no-edit` in every listed repository whose branch tracks a
-remote branch (the others are skipped), eight at a time. The bottom line shows
+remote branch (the others are skipped), eight at a time. The notification line shows
 the progress, then a summary: updated, up to date, conflicts, failed, skipped.
 
-gitter does not merge or rebase for you; it shows what went wrong:
+When both sides have commits and git is not told how to reconcile them
+(`fatal: Need to specify how to reconcile divergent branches`, or `Not possible
+to fast-forward` with `pull.ff only`), the pull has fetched already and gitter
+runs `git merge --no-edit <upstream>`, the upstream being the branch's remote
+branch, usually `origin/main`. When the changes do not overlap that merge
+commits by itself, and the notification line names it:
+`git merge --no-edit origin/main: services/bcm, packages/rest`. When they do,
+it is a conflict like any other.
+
+### What gitter merges without you
+
+Only changes that are not disputes: nothing either side has is dropped, and
+gitter never picks one side over the other.
+
+- **`go.mod`:** git's line merge calls it a conflict when the two sides
+  changed neighbouring lines, such as different dependencies bumped in the
+  same `require` block. gitter merges such a `go.mod` item by item instead:
+  every `require`, the `go` and `toolchain` directives, and the rest of the
+  file. Each item changed on one side only takes that change. When both
+  sides changed the same item differently (two versions of one module, a
+  module removed on one side and bumped on the other, two `replace`s, changed
+  comments), it stays a conflict with the usual markers. The notification
+  line names the repositories: `go.mod merged by module: services/bcm`.
+- **`go.sum`, `go.work.sum`:** git's union merge keeps the lines of both
+  sides; the files are sets of checksums.
+- **Everything:** merges use the histogram diff, which lines changes up
+  better than git's default and gives fewer false conflicts where code moved.
+
+For this git calls gitter back as a merge driver (`gitter merge-driver
+gomod`). The settings go to git as `-c` options on Pull all's commands, with
+an attributes file in `~/Library/Caches/gitter/attributes` (a global
+`core.attributesFile` of yours is copied into it): nothing is written into
+the repositories or your git config, and merges you run yourself are
+unchanged.
+
+gitter does not resolve conflicts or rebase for you; it shows what went wrong:
 
 - **Conflict:** git leaves the merge or rebase in progress, as on the command
   line, and the repository turns black on red. This comes from `git status`
@@ -91,5 +132,6 @@ repository (submodules, nested clones).
 | `g` `home` / `G` `end` | first / last |
 | Shift+F6 / Shift+F7 | Commit / Push the selected repository |
 | mouse wheel | scroll the panel under the pointer |
+| `1` / `2` / `3` | list all / updated / issues |
 | `r` `F5` | reload everything |
 | `q` `F10` `ctrl+c` | quit |

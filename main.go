@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/kaatinga/gitter/internal/automerge"
 	"github.com/kaatinga/gitter/internal/committer"
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
@@ -17,6 +18,11 @@ import (
 )
 
 func main() {
+	// git calls gitter back as the merge driver for go.mod during Pull all.
+	if len(os.Args) > 1 && os.Args[1] == "merge-driver" {
+		os.Exit(automerge.RunDriver(os.Args[2:], os.Stderr))
+	}
+
 	depth := flag.Int("depth", 4, "how many folder levels below the root to search for repositories")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: gitter [-depth n] [folder]\n\n")
@@ -44,6 +50,15 @@ func run(root string, depth int) error {
 		return err
 	}
 	cli := git.NewCLI(8)
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	mergeArgs, err := automerge.GitArgs(exe)
+	if err != nil {
+		return err
+	}
+	cli.SetMergeArgs(mergeArgs)
 	m := ui.New(root, list, cli, cli, committer.New("commit"))
 	_, err = tea.NewProgram(m).Run()
 	return err

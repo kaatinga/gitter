@@ -24,6 +24,12 @@ const (
 	// Pull all, and Terminal.app's name for Shift+F8.
 	keyPullAll       = "shift+f8"
 	keyPullAllLegacy = "f16"
+
+	// Buttons 4 and 5 send their key with fn held, so that macOS's function
+	// key table does not turn F7 and F8 into media keys. Terminal.app then
+	// drops the Shift and sends plain F7 and F8.
+	keyPushFn    = "f7"
+	keyPullAllFn = "f8"
 )
 
 // fkey is one entry of the function key bar at the bottom of the screen, as
@@ -79,24 +85,23 @@ func (m Model) keybar() (string, []span) {
 	return b.String(), spans
 }
 
-// bottomLine is the function key bar with, on its right, the runs in
-// progress or else the result of the last one.
-func (m Model) bottomLine() string {
-	bar, _ := m.keybar()
-	rest := m.width - ansi.StringWidth(bar)
-	if rest < 4 {
-		return ansi.Truncate(bar, m.width, "")
-	}
+// bottomLines are the last two lines of the screen: the notification line
+// (runs in progress, else the result of the last one) and the function key
+// bar under it.
+const bottomLines = 2
+
+func (m Model) bottomLines() string {
 	var note string
 	switch {
 	case len(m.running) > 0 || m.pull != nil:
-		note = styles.busy.Render(ansi.Truncate("  "+m.runningText(), rest, "…"))
+		note = styles.busy.Render(ansi.Truncate(" "+m.runningText(), m.width, "…"))
 	case m.notice != "" && m.noticeFailed:
-		note = styles.failure.Render(ansi.Truncate("  "+m.notice, rest, "…"))
+		note = styles.failure.Render(ansi.Truncate(" "+m.notice, m.width, "…"))
 	case m.notice != "":
-		note = styles.notice.Render(ansi.Truncate("  "+m.notice, rest, "…"))
+		note = styles.notice.Render(ansi.Truncate(" "+m.notice, m.width, "…"))
 	}
-	return bar + pad(note, rest)
+	bar, _ := m.keybar()
+	return pad(note, m.width) + "\n" + pad(ansi.Truncate(bar, m.width, ""), m.width)
 }
 
 // runningText lists the runs in progress: "bcm: committing… · mon: pushing…"
