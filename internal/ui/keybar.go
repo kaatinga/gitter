@@ -9,9 +9,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Keys of Commit and Push. They match buttons 3 and 4 of the Razer Tartarus
-// keypad (see the README), so they must stay function keys with Shift: plain
-// letters would commit on a stray keypress and depend on the keyboard layout.
+// Keys of Commit, Push and Pull all. They match buttons 3, 4 and 5 of the
+// Razer Tartarus keypad (see the README), so they must stay function keys
+// with Shift: plain letters would commit on a stray keypress and depend on the
+// keyboard layout.
 const (
 	keyCommit = "shift+f6"
 	keyPush   = "shift+f7"

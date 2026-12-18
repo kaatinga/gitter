@@ -42,7 +42,7 @@ must not commit and push.
 
 The keys are buttons 3 and 4 of the Razer Tartarus keypad, configured with
 Karabiner in [kaatinga/tarturus](https://github.com/kaatinga/tarturus): button 3
-sends Shift+F6, button 4 Shift+F7. Function keys with Shift reach the program
+sends Shift+F6 (Commit), button 4 Shift+F7 (Push), button 5 Shift+F8 (Pull all). Function keys with Shift reach the program
 in every terminal; Cmd combinations do not (Terminal.app keeps them).
 
 With the mouse on, the terminal no longer
