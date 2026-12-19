@@ -26,7 +26,7 @@ func main() {
 
 	depth := flag.Int("depth", 4, "how many folder levels below the root to search for repositories")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: gitter [-depth n] [folder]\n\n")
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "usage: gitter [-depth n] [folder]\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -36,7 +36,7 @@ func main() {
 		root = flag.Arg(0)
 	}
 	if err := run(root, *depth); err != nil {
-		fmt.Fprintln(os.Stderr, "gitter:", err)
+		_, _ = fmt.Fprintln(os.Stderr, "gitter:", err)
 		os.Exit(1)
 	}
 }

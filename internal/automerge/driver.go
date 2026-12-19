@@ -79,7 +79,7 @@ func shellQuote(s string) string {
 // markers, as git's own merge would leave them).
 func RunDriver(args []string, stderr io.Writer) int {
 	if len(args) != 4 || args[0] != "gomod" {
-		fmt.Fprintln(stderr, "usage: gitter merge-driver gomod BASE OURS THEIRS")
+		_, _ = fmt.Fprintln(stderr, "usage: gitter merge-driver gomod BASE OURS THEIRS")
 		return 2
 	}
 	basePath, oursPath, theirsPath := args[1], args[2], args[3]
@@ -87,7 +87,7 @@ func RunDriver(args []string, stderr io.Writer) int {
 	// A plain line merge first: most merges of go.mod are clean.
 	if out, err := exec.Command("git", "merge-file", "-p", oursPath, basePath, theirsPath).Output(); err == nil {
 		if err := os.WriteFile(oursPath, out, 0o644); err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
 		return 0
@@ -97,21 +97,21 @@ func RunDriver(args []string, stderr io.Writer) int {
 	ours, err2 := os.ReadFile(oursPath)
 	theirs, err3 := os.ReadFile(theirsPath)
 	if err := errors.Join(err1, err2, err3); err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	merged, err := MergeGoMod(base, ours, theirs)
 	if err == nil {
 		if err := os.WriteFile(oursPath, merged, 0o644); err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
-		fmt.Fprintln(stderr, Marker+"go.mod: the two sides changed different modules")
+		_, _ = fmt.Fprintln(stderr, Marker+"go.mod: the two sides changed different modules")
 		return 0
 	}
 
 	// A real dispute: leave git's conflict markers for a person.
-	fmt.Fprintln(stderr, "gitter: go.mod left as a conflict:", err)
+	_, _ = fmt.Fprintln(stderr, "gitter: go.mod left as a conflict:", err)
 	cmd := exec.Command("git", "merge-file", "-L", "ours", "-L", "base", "-L", "theirs", oursPath, basePath, theirsPath)
 	_ = cmd.Run() // exits with the number of conflicts
 	return 1
