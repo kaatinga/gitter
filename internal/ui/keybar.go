@@ -38,6 +38,7 @@ type fkey struct {
 	name  string // as shown: "⇧F6"
 	label string
 	key   tea.Key // the key a click presses
+	cmd   int     // 1 + index into Model.commands for the user's commands
 	// enabled reports whether the entry is active; nil means always.
 	enabled func(Model) bool
 }
@@ -58,16 +59,41 @@ const fkeyLabelW = 8
 // selected repository has changes and no run is in progress there.
 func (m Model) canRun() bool {
 	r, ok := m.selected()
-	return ok && m.pull == nil && m.showChanges() && m.running[r.Path] == actionNone
+	return ok && m.pull == nil && m.showChanges() && !m.busy(r.Path)
+}
+
+// canCommand reports whether the user's commands can run now: a repository
+// is selected, with or without changes, and nothing runs there.
+func (m Model) canCommand() bool {
+	r, ok := m.selected()
+	return ok && m.pull == nil && !m.busy(r.Path)
+}
+
+func (m Model) busy(path string) bool {
+	_, ok := m.running[path]
+	return ok
+}
+
+// bar is the function key bar: gitter's own entries with the user's
+// commands before Reload and Quit.
+func (m Model) bar() []fkey {
+	const own = 3 // Commit, Push, Pull all
+	out := make([]fkey, 0, len(fkeys)+len(m.commands))
+	out = append(out, fkeys[:own]...)
+	for i, c := range m.commands {
+		out = append(out, fkey{name: c.Label(), label: c.Name, cmd: i + 1, enabled: Model.canCommand})
+	}
+	return append(out, fkeys[own:]...)
 }
 
 // keybar renders the function key bar and returns where each entry lies,
 // counted from column 0 of the screen.
 func (m Model) keybar() (string, []span) {
 	var b strings.Builder
-	spans := make([]span, 0, len(fkeys))
+	bar := m.bar()
+	spans := make([]span, 0, len(bar))
 	x := 0
-	for i, k := range fkeys {
+	for i, k := range bar {
 		if i > 0 {
 			b.WriteByte(' ')
 			x++
@@ -112,24 +138,36 @@ func (m Model) runningText() string {
 	}
 	parts := make([]string, 0, len(m.running))
 	for _, r := range m.repos {
-		switch m.running[r.Path] {
+		j, ok := m.running[r.Path]
+		if !ok {
+			continue
+		}
+		switch j.act {
 		case actionCommit:
 			parts = append(parts, r.Name+": committing…")
 		case actionPush:
 			parts = append(parts, r.Name+": committing and pushing…")
+		case actionCommand:
+			parts = append(parts, r.Name+": "+m.commands[j.cmd].Name+"…")
 		}
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, " · ")
 }
 
-// clickKeybar presses the function key under column x.
-func (m Model) clickKeybar(x int) (Model, tea.Cmd) {
+// clickKeybar presses the function key under column x; armed is what
+// disarm returned for this click.
+func (m Model) clickKeybar(x, armed int) (Model, tea.Cmd) {
 	_, spans := m.keybar()
+	bar := m.bar()
 	for _, s := range spans {
-		if x >= s.from && x < s.to {
-			return m.key(tea.KeyPressMsg(fkeys[s.idx].key))
+		if x < s.from || x >= s.to {
+			continue
 		}
+		if k := bar[s.idx]; k.cmd > 0 {
+			return m.pressCommand(k.cmd-1, armed)
+		}
+		return m.key(tea.KeyPressMsg(bar[s.idx].key))
 	}
 	return m, nil
 }

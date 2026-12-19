@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/kaatinga/gitter/internal/automerge"
+	"github.com/kaatinga/gitter/internal/command"
 	"github.com/kaatinga/gitter/internal/committer"
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
@@ -60,6 +61,12 @@ func run(root string, depth int) error {
 	}
 	cli.SetMergeArgs(mergeArgs)
 	m := ui.New(root, list, cli, cli, committer.New("commit"))
+	cfgPath, err := command.Path()
+	if err != nil {
+		return err
+	}
+	cfg, cfgErr := command.Load(cfgPath, ui.ReservedKeys)
+	m = m.WithCommands(cfg.Commands, command.Shell{}, cfgErr)
 	_, err = tea.NewProgram(m).Run()
 	return err
 }

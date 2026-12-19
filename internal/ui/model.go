@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/kaatinga/gitter/internal/command"
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
 )
@@ -69,8 +71,12 @@ type Model struct {
 	puller    Puller
 	committer Committer
 	state     map[string]*repoState
-	running   map[string]action // repository path → commit tool run in progress
-	pull      *pullRun          // Pull all in progress, else nil
+	running   map[string]job // repository path → run in progress there
+	pull      *pullRun       // Pull all in progress, else nil
+
+	commands []command.Command // the user's own key bar commands
+	runner   Runner
+	armed    int // 1 + index of the command waiting for its second press, 0 none
 
 	notice       string // result of the last action, shown in the bottom line
 	noticeFailed bool
@@ -88,7 +94,7 @@ func New(root string, list []repos.Repo, g Inspector, p Puller, c Committer) Mod
 	m := Model{
 		root: root, repos: list, git: g, puller: p, committer: c,
 		state:   make(map[string]*repoState),
-		running: make(map[string]action),
+		running: make(map[string]job),
 		filter:  filterChanged,
 	}
 	for _, r := range list {
@@ -235,6 +241,12 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 }
 
 func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	armed := m.disarm()
+	for i, c := range m.commands {
+		if slices.Contains(c.Keys(), msg.String()) {
+			return m.pressCommand(i, armed)
+		}
+	}
 	switch msg.String() {
 	case "q", "ctrl+c", "f10":
 		return m, tea.Quit

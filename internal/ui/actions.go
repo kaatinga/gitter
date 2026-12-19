@@ -25,7 +25,14 @@ const (
 	actionNone action = iota
 	actionCommit
 	actionPush
+	actionCommand // one of the user's commands
 )
+
+// job is a run in progress in one repository.
+type job struct {
+	act action
+	cmd int // index into Model.commands, for actionCommand
+}
 
 // span is the horizontal extent [from, to) of a function key bar entry and
 // its index into fkeys.
@@ -36,7 +43,7 @@ type span struct {
 
 type actionDoneMsg struct {
 	path string
-	act  action
+	job  job
 	out  string
 	err  error
 }
@@ -45,10 +52,10 @@ type actionDoneMsg struct {
 // there.
 func (m Model) start(act action) (Model, tea.Cmd) {
 	r, ok := m.selected()
-	if !ok || !m.showChanges() || m.running[r.Path] != actionNone {
+	if !ok || !m.showChanges() || m.busy(r.Path) {
 		return m, nil
 	}
-	m.running[r.Path] = act
+	m.running[r.Path] = job{act: act}
 	m.notice, m.noticeFailed = "", false
 
 	c := m.committer
@@ -63,7 +70,7 @@ func (m Model) start(act action) (Model, tea.Cmd) {
 		default:
 			out, err = c.Commit(ctx, r.Path)
 		}
-		return actionDoneMsg{path: r.Path, act: act, out: out, err: err}
+		return actionDoneMsg{path: r.Path, job: job{act: act}, out: out, err: err}
 	}
 }
 
@@ -81,14 +88,20 @@ func (m Model) finish(msg actionDoneMsg) (Model, tea.Cmd) {
 	if msg.err != nil {
 		m.noticeFailed = true
 		m.notice = name + ": " + msg.err.Error()
+		if msg.job.act == actionCommand {
+			m.notice = name + ": " + m.commands[msg.job.cmd].Name + ": " + msg.err.Error()
+		}
 		if summary != "" {
 			m.notice += " · " + summary
 		}
 	} else {
 		m.noticeFailed = false
 		verb := "committed"
-		if msg.act == actionPush {
+		switch msg.job.act {
+		case actionPush:
 			verb = "committed and pushed"
+		case actionCommand:
+			verb = m.commands[msg.job.cmd].Name + " done"
 		}
 		m.notice = name + ": " + verb
 		if summary != "" {
@@ -107,8 +120,9 @@ func (m Model) click(msg tea.MouseClickMsg) (Model, tea.Cmd) {
 	if msg.Button != tea.MouseLeft {
 		return m, nil
 	}
+	armed := m.disarm()
 	if msg.Y == m.height-1 {
-		return m.clickKeybar(msg.X)
+		return m.clickKeybar(msg.X, armed)
 	}
 	// The filter toolbar is the first inner line of the left panel.
 	if l := m.layout(); msg.Y == 1 && msg.X > 0 && msg.X < l.leftW-1 {

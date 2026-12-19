@@ -109,6 +109,31 @@ git runs without a terminal and with prompts off, so a missing credential or
 an ssh key passphrase fails the pull instead of freezing the screen. Use an
 ssh agent or a credential helper. Commit, Push and Pull all never run at once.
 
+## Your own commands
+
+`~/.gitter.yaml` adds commands to the key bar, between Pull all and Reload.
+gitter reads it at start; without the file there are none.
+
+```yaml
+commands:
+  - name: Tag          # the key bar label
+    run: cosy tag      # a shell command line, run in the selected repository
+    key: shift+f9      # shift+f9, f11, ctrl+t…
+    confirm: true      # optional: the first press only asks, a second press runs it
+```
+
+- A command runs with `/bin/sh -c` in the selected repository, with or
+  without changes, and gets no terminal: one that asks for input fails
+  instead of waiting. It may take up to 3 minutes.
+- The notification line shows it running, then the last line of its output,
+  or its error in red.
+- `confirm: true` is for commands that push, tag or deploy: the first press
+  shows “bcm: press ⇧F9 again to run `cosy tag`”, any other key or click
+  cancels it.
+- Shift+F5…F12 also answer to the F13…F20 that Terminal.app sends for them.
+  Keys gitter uses itself, or another command's, are refused: the error
+  shows in the notification line, and gitter starts without the file.
+
 ## Run
 
 ```sh
