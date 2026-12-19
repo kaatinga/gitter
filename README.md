@@ -156,6 +156,7 @@ repository (submodules, nested clones).
 | `pgup` / `pgdn` | page |
 | `g` `home` / `G` `end` | first / last |
 | Shift+F6 / Shift+F7 | Commit / Push the selected repository |
+| click | select the repository, file or commit, and focus its panel |
 | mouse wheel | scroll the panel under the pointer |
 | `1` / `2` / `3` | list all / updated / issues |
 | `r` `F5` | reload everything |
