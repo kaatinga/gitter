@@ -9,26 +9,16 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Keys of Commit, Push and Pull all. They match buttons 3, 4 and 5 of the
-// Razer Tartarus keypad (see the README), so they must stay function keys
-// with Shift: plain letters would commit on a stray keypress and depend on the
-// keyboard layout.
+// Keys of Pull all. They match button 5 of the Razer Tartarus keypad (see
+// the README), so they must stay function keys with Shift: a plain letter
+// would pull on a stray keypress and depend on the keyboard layout.
 const (
-	keyCommit = "shift+f6"
-	keyPush   = "shift+f7"
-
-	// Terminal.app sends Shift+F6 and Shift+F7 as the legacy F14 and F15.
-	keyCommitLegacy = "f14"
-	keyPushLegacy   = "f15"
-
-	// Pull all, and Terminal.app's name for Shift+F8.
-	keyPullAll       = "shift+f8"
+	keyPullAll = "shift+f8"
+	// Terminal.app's name for Shift+F8.
 	keyPullAllLegacy = "f16"
-
-	// Buttons 4 and 5 send their key with fn held, so that macOS's function
-	// key table does not turn F7 and F8 into media keys. Terminal.app then
-	// drops the Shift and sends plain F7 and F8.
-	keyPushFn    = "f7"
+	// The keypad sends its key with fn held, so that macOS's function key
+	// table does not turn F8 into a media key. Terminal.app then drops the
+	// Shift and sends plain F8.
 	keyPullAllFn = "f8"
 )
 
@@ -44,8 +34,6 @@ type fkey struct {
 }
 
 var fkeys = []fkey{
-	{name: "⇧F6", label: "Commit", key: tea.Key{Code: tea.KeyF6, Mod: tea.ModShift}, enabled: Model.canRun},
-	{name: "⇧F7", label: "Push", key: tea.Key{Code: tea.KeyF7, Mod: tea.ModShift}, enabled: Model.canRun},
 	{name: "⇧F8", label: "Pull all", key: tea.Key{Code: tea.KeyF8, Mod: tea.ModShift}, enabled: Model.canPull},
 	{name: "F5", label: "Reload", key: tea.Key{Code: tea.KeyF5}},
 	{name: "F10", label: "Quit", key: tea.Key{Code: tea.KeyF10}},
@@ -55,18 +43,13 @@ var fkeys = []fkey{
 // an entry turns on or off.
 const fkeyLabelW = 8
 
-// canRun reports whether Commit and Push would do something now: the
-// selected repository has changes and no run is in progress there.
-func (m Model) canRun() bool {
+// canCommand reports whether the user's command i can run now: a
+// repository is selected, nothing runs there, and it has changes if the
+// command needs them.
+func (m Model) canCommand(i int) bool {
 	r, ok := m.selected()
-	return ok && m.pull == nil && m.showChanges() && !m.busy(r.Path)
-}
-
-// canCommand reports whether the user's commands can run now: a repository
-// is selected, with or without changes, and nothing runs there.
-func (m Model) canCommand() bool {
-	r, ok := m.selected()
-	return ok && m.pull == nil && !m.busy(r.Path)
+	return ok && m.pull == nil && !m.busy(r.Path) &&
+		(!m.commands[i].NeedsChanges || m.showChanges())
 }
 
 func (m Model) busy(path string) bool {
@@ -74,16 +57,15 @@ func (m Model) busy(path string) bool {
 	return ok
 }
 
-// bar is the function key bar: gitter's own entries with the user's
-// commands before Reload and Quit.
+// bar is the function key bar: the user's commands, then gitter's own
+// entries.
 func (m Model) bar() []fkey {
-	const own = 3 // Commit, Push, Pull all
 	out := make([]fkey, 0, len(fkeys)+len(m.commands))
-	out = append(out, fkeys[:own]...)
 	for i, c := range m.commands {
-		out = append(out, fkey{name: c.Label(), label: c.Name, cmd: i + 1, enabled: Model.canCommand})
+		out = append(out, fkey{name: c.Label(), label: c.Name, cmd: i + 1,
+			enabled: func(m Model) bool { return m.canCommand(i) }})
 	}
-	return append(out, fkeys[own:]...)
+	return append(out, fkeys...)
 }
 
 // keybar renders the function key bar and returns where each entry lies,
@@ -142,14 +124,7 @@ func (m Model) runningText() string {
 		if !ok {
 			continue
 		}
-		switch j.act {
-		case actionCommit:
-			parts = append(parts, r.Name+": committing…")
-		case actionPush:
-			parts = append(parts, r.Name+": committing and pushing…")
-		case actionCommand:
-			parts = append(parts, r.Name+": "+m.commands[j.cmd].Name+"…")
-		}
+		parts = append(parts, r.Name+": "+m.commands[j.cmd].Name+"…")
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, " · ")

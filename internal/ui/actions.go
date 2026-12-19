@@ -1,37 +1,20 @@
 package ui
 
 import (
-	"context"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/kaatinga/gitter/internal/committer"
+	"github.com/kaatinga/gitter/internal/command"
 )
 
-// Committer commits the changes of a repository, optionally pushing them.
-type Committer interface {
-	Commit(ctx context.Context, dir string) (string, error)
-	CommitPush(ctx context.Context, dir string) (string, error)
-}
-
-// actionTimeout bounds one run of the commit tool: it asks an AI model for
-// the message and may push over the network.
+// actionTimeout bounds one run of a command: the commit tool asks an AI
+// model for the message and may push over the network.
 const actionTimeout = 3 * time.Minute
 
-type action int
-
-const (
-	actionNone action = iota
-	actionCommit
-	actionPush
-	actionCommand // one of the user's commands
-)
-
-// job is a run in progress in one repository.
+// job is a run in progress in one repository: one of the user's commands.
 type job struct {
-	act action
-	cmd int // index into Model.commands, for actionCommand
+	cmd int // index into Model.commands
 }
 
 // span is the horizontal extent [from, to) of a function key bar entry and
@@ -48,32 +31,6 @@ type actionDoneMsg struct {
 	err  error
 }
 
-// start runs act on the selected repository unless something already runs
-// there.
-func (m Model) start(act action) (Model, tea.Cmd) {
-	r, ok := m.selected()
-	if !ok || !m.showChanges() || m.busy(r.Path) {
-		return m, nil
-	}
-	m.running[r.Path] = job{act: act}
-	m.notice, m.noticeFailed = "", false
-
-	c := m.committer
-	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
-		defer cancel()
-		var out string
-		var err error
-		switch act {
-		case actionPush:
-			out, err = c.CommitPush(ctx, r.Path)
-		default:
-			out, err = c.Commit(ctx, r.Path)
-		}
-		return actionDoneMsg{path: r.Path, job: job{act: act}, out: out, err: err}
-	}
-}
-
 // finish records the outcome of a run and reloads the repository.
 func (m Model) finish(msg actionDoneMsg) (Model, tea.Cmd) {
 	delete(m.running, msg.path)
@@ -84,29 +41,17 @@ func (m Model) finish(msg actionDoneMsg) (Model, tea.Cmd) {
 			name = r.Name
 		}
 	}
-	summary := committer.Summary(msg.out)
+	summary := command.Summary(msg.out)
+	cmdName := m.commands[msg.job.cmd].Name
 	if msg.err != nil {
 		m.noticeFailed = true
-		m.notice = name + ": " + msg.err.Error()
-		if msg.job.act == actionCommand {
-			m.notice = name + ": " + m.commands[msg.job.cmd].Name + ": " + msg.err.Error()
-		}
-		if summary != "" {
-			m.notice += " · " + summary
-		}
+		m.notice = name + ": " + cmdName + ": " + msg.err.Error()
 	} else {
 		m.noticeFailed = false
-		verb := "committed"
-		switch msg.job.act {
-		case actionPush:
-			verb = "committed and pushed"
-		case actionCommand:
-			verb = m.commands[msg.job.cmd].Name + " done"
-		}
-		m.notice = name + ": " + verb
-		if summary != "" {
-			m.notice += " · " + summary
-		}
+		m.notice = name + ": " + cmdName + " done"
+	}
+	if summary != "" {
+		m.notice += " · " + summary
 	}
 	if st := m.state[msg.path]; st != nil {
 		st.commitsLoaded = false

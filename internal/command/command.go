@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,10 +29,32 @@ const FileName = ".gitter.yaml"
 type Command struct {
 	Name string `yaml:"name"` // the key bar label
 	Run  string `yaml:"run"`  // a shell command line, run in the selected repository
-	Key  string `yaml:"key"`  // shift+f9, f11, ctrl+t…
+	// Key is shift+f9, f11, ctrl+t…, or a list of keys that all run the
+	// command; the key bar shows the first.
+	Key KeyList `yaml:"key"`
 	// Confirm makes the first press only ask; a second press of the same
 	// key runs it. For commands that push, tag or deploy.
 	Confirm bool `yaml:"confirm"`
+	// NeedsChanges keeps the command off while the selected repository has
+	// no uncommitted changes, as for a commit.
+	NeedsChanges bool `yaml:"needs_changes"`
+}
+
+// KeyList is one key or several; in YAML a string or a list of strings.
+type KeyList []string
+
+// UnmarshalYAML accepts `key: f9` as well as `key: [shift+f7, f7]`.
+func (k *KeyList) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*k = KeyList{n.Value}
+		return nil
+	}
+	var list []string
+	if err := n.Decode(&list); err != nil {
+		return err
+	}
+	*k = list
+	return nil
 }
 
 // Config is the content of ~/.gitter.yaml.
@@ -71,18 +94,20 @@ func Load(path string, reserved []string) (Config, error) {
 	for i := range c.Commands {
 		cmd := &c.Commands[i]
 		cmd.Name = strings.TrimSpace(cmd.Name)
-		cmd.Key = strings.ToLower(strings.TrimSpace(cmd.Key))
+		for j, k := range cmd.Key {
+			cmd.Key[j] = strings.ToLower(strings.TrimSpace(k))
+		}
 		switch {
 		case cmd.Name == "":
 			return Config{}, fmt.Errorf("%s: command %d has no name", path, i+1)
 		case strings.TrimSpace(cmd.Run) == "":
 			return Config{}, fmt.Errorf("%s: %s has no run", path, cmd.Name)
-		case cmd.Key == "":
+		case len(cmd.Key) == 0 || slices.Contains(cmd.Key, ""):
 			return Config{}, fmt.Errorf("%s: %s has no key", path, cmd.Name)
 		}
 		for _, k := range cmd.Keys() {
 			if owner, ok := taken[k]; ok {
-				return Config{}, fmt.Errorf("%s: %s: key %s is taken by %s", path, cmd.Name, cmd.Key, owner)
+				return Config{}, fmt.Errorf("%s: %s: key %s is taken by %s", path, cmd.Name, k, owner)
 			}
 			taken[k] = cmd.Name
 		}
@@ -92,22 +117,28 @@ func Load(path string, reserved []string) (Config, error) {
 
 var shiftF = regexp.MustCompile(`^shift\+f(\d+)$`)
 
-// Keys returns the key names that run the command: the configured one and,
+// Keys returns the key names that run the command: the configured ones and,
 // for Shift+F5…F12, the legacy F13…F20 that Terminal.app sends instead
 // (Shift+F6 arrives as F14).
 func (c Command) Keys() []string {
-	keys := []string{c.Key}
-	if m := shiftF.FindStringSubmatch(c.Key); m != nil {
-		if n, _ := strconv.Atoi(m[1]); n >= 5 && n <= 12 {
-			keys = append(keys, "f"+strconv.Itoa(n+8))
+	var keys []string
+	for _, k := range c.Key {
+		keys = append(keys, k)
+		if m := shiftF.FindStringSubmatch(k); m != nil {
+			if n, _ := strconv.Atoi(m[1]); n >= 5 && n <= 12 {
+				keys = append(keys, "f"+strconv.Itoa(n+8))
+			}
 		}
 	}
 	return keys
 }
 
-// Label is the key as the key bar shows it: "⇧F9", "⌃T".
+// Label is the first key as the key bar shows it: "⇧F9", "⌃T".
 func (c Command) Label() string {
-	parts := strings.Split(c.Key, "+")
+	if len(c.Key) == 0 {
+		return ""
+	}
+	parts := strings.Split(c.Key[0], "+")
 	var b strings.Builder
 	for _, p := range parts[:len(parts)-1] {
 		switch p {
@@ -142,4 +173,26 @@ func (Shell) Run(ctx context.Context, dir, line string) (string, error) {
 		err = ctx.Err()
 	}
 	return text, err
+}
+
+// Summary picks the line of a command's output worth showing: the commit
+// message after "Added commit:" (printed by the commit tool), else the last
+// non-empty line.
+func Summary(out string) string {
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if strings.Contains(l, "Added commit:") {
+			for _, next := range lines[i+1:] {
+				if s := strings.TrimSpace(next); s != "" {
+					return s
+				}
+			}
+		}
+	}
+	for _, l := range slices.Backward(lines) {
+		if s := strings.TrimSpace(l); s != "" {
+			return s
+		}
+	}
+	return ""
 }

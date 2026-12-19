@@ -18,7 +18,6 @@ type Runner interface {
 // take them.
 var ReservedKeys = []string{
 	"q", "ctrl+c", "f10", "tab", "shift+tab", "left", "h", "right", "l",
-	keyCommit, keyCommitLegacy, keyPush, keyPushLegacy, keyPushFn,
 	keyPullAll, keyPullAllLegacy, keyPullAllFn,
 	"1", "2", "3", "r", "f5",
 	"up", "k", "down", "j", "pgup", "ctrl+b", "pgdown", "ctrl+f", "space",
@@ -53,7 +52,7 @@ func (m *Model) disarm() int {
 // for this press.
 func (m Model) pressCommand(i, armed int) (Model, tea.Cmd) {
 	r, ok := m.selected()
-	if !ok || !m.canCommand() {
+	if !ok || !m.canCommand(i) {
 		return m, nil
 	}
 	c := m.commands[i]
@@ -63,7 +62,7 @@ func (m Model) pressCommand(i, armed int) (Model, tea.Cmd) {
 		m.noticeFailed = false
 		return m, nil
 	}
-	j := job{act: actionCommand, cmd: i}
+	j := job{cmd: i}
 	m.running[r.Path] = j
 	m.notice, m.noticeFailed = "", false
 	run := m.runner

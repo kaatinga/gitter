@@ -20,35 +20,24 @@ Built with [Bubble Tea v2](https://github.com/charmbracelet/bubbletea) and
 [Lip Gloss v2](https://github.com/charmbracelet/lipgloss). It only reads: git runs
 with `GIT_OPTIONAL_LOCKS=0`, so it never takes the index lock.
 
-## Commit and Push
-
-Both buttons run [`commit`](https://github.com/kaatinga/commit) in the selected
-repository: **Commit** runs `commit`, **Push** runs `commit push`. The tool
-stages every change, has Mistral write the message and commits (and pushes).
-It must be on `PATH` and find `MISTRAL_API_KEY` in the environment gitter was
-started from. It runs in the background; the result (the commit message, or the
-error) appears in the notification line above the key bar, and the repository is reloaded.
+## Key bar
 
 Press the key or click its entry in the function key bar at the bottom, as in
-Midnight Commander:
+Midnight Commander. The bar starts with your own commands from
+`~/.gitter.yaml` (see [Your own commands](#your-own-commands)), such as
+Commit and Push, then gitter's own:
 
 | Bar | Key | Also accepted |
 |---|---|---|
-| `⇧F6 Commit` | Shift+F6 | F14 (what Terminal.app sends for Shift+F6) |
-| `⇧F7 Push` | Shift+F7 | F15 (Terminal.app), F7 |
-| `⇧F8 Pull all` | Shift+F8 | F16 (Terminal.app), F8 |
+| `⇧F8 Pull all` | Shift+F8 | F16 (what Terminal.app sends for Shift+F8), F8 |
 | `F5 Reload` | F5, `r` | |
 | `F10 Quit` | F10, `q` | |
 
-Commit and Push are grey while the selected repository is clean or a run is in
-progress there. They have no single-letter keys on purpose: a stray keypress
-must not commit and push.
-
-The keys are buttons 3, 4 and 5 of the Razer Tartarus keypad, configured with
-Karabiner in [kaatinga/tarturus](https://github.com/kaatinga/tarturus): button 3
-sends Shift+F6 (Commit), button 4 fn+Shift+F7 (Push), button 5 fn+Shift+F8
-(Pull all). The fn keeps macOS from turning F7 and F8 into media keys;
-Terminal.app then drops the Shift, so gitter also takes plain F7 and F8. Cmd
+Buttons 3, 4 and 5 of the Razer Tartarus keypad, configured with Karabiner in
+[kaatinga/tarturus](https://github.com/kaatinga/tarturus), send Shift+F6
+(Commit), fn+Shift+F7 (Push) and fn+Shift+F8 (Pull all). The fn keeps macOS
+from turning F7 and F8 into media keys; Terminal.app then drops the Shift, so
+Push also needs plain F7 among its keys, and Pull all takes plain F8. Cmd
 combinations never reach a terminal program (Terminal.app keeps them).
 
 With the mouse on, the terminal no longer
@@ -111,22 +100,36 @@ ssh agent or a credential helper. Commit, Push and Pull all never run at once.
 
 ## Your own commands
 
-`~/.gitter.yaml` adds commands to the key bar, between Pull all and Reload.
-gitter reads it at start; without the file there are none.
+`~/.gitter.yaml` puts commands at the start of the key bar. gitter reads it
+at start; without the file the bar has only Pull all, Reload and Quit.
 
 ```yaml
 commands:
-  - name: Tag          # the key bar label
-    run: cosy tag      # a shell command line, run in the selected repository
-    key: shift+f9      # shift+f9, f11, ctrl+t…
-    confirm: true      # optional: the first press only asks, a second press runs it
+  - name: Commit         # the key bar label
+    run: commit          # a shell command line, run in the selected repository
+    key: shift+f6        # shift+f9, f11, ctrl+t…
+    needs_changes: true  # optional: off while the repository is clean
+  - name: Push
+    run: commit push
+    key: [shift+f7, f7]  # several keys: the bar shows the first
+    needs_changes: true
+  - name: Tag
+    run: cosy tag
+    key: shift+f9
+    confirm: true        # optional: the first press only asks, a second press runs it
 ```
 
-- A command runs with `/bin/sh -c` in the selected repository, with or
-  without changes, and gets no terminal: one that asks for input fails
-  instead of waiting. It may take up to 3 minutes.
-- The notification line shows it running, then the last line of its output,
-  or its error in red.
+[`commit`](https://github.com/kaatinga/commit) stages every change, has
+Mistral write the message and commits; `commit push` also pushes. It must be
+on `PATH` and find `MISTRAL_API_KEY` in the environment gitter was started
+from.
+
+- A command runs with `/bin/sh -c` in the selected repository and gets no
+  terminal: one that asks for input fails instead of waiting. It may take up
+  to 3 minutes. One command at a time per repository.
+- The notification line shows it running, then the commit message after
+  “Added commit:” or the last line of its output, or its error in red. The
+  repository is reloaded.
 - `confirm: true` is for commands that push, tag or deploy: the first press
   shows “bcm: press ⇧F9 again to run `cosy tag`”, any other key or click
   cancels it.
@@ -155,7 +158,7 @@ repository (submodules, nested clones).
 | `↑` `k` / `↓` `j` | move |
 | `pgup` / `pgdn` | page |
 | `g` `home` / `G` `end` | first / last |
-| Shift+F6 / Shift+F7 | Commit / Push the selected repository |
+| your keys | your commands from `~/.gitter.yaml`, on the selected repository |
 | click | select the repository, file or commit, and focus its panel |
 | mouse wheel | scroll the panel under the pointer |
 | `1` / `2` / `3` | list all / updated / issues |

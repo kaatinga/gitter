@@ -12,7 +12,6 @@ import (
 
 	"github.com/kaatinga/gitter/internal/automerge"
 	"github.com/kaatinga/gitter/internal/command"
-	"github.com/kaatinga/gitter/internal/committer"
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
 	"github.com/kaatinga/gitter/internal/ui"
@@ -60,7 +59,7 @@ func run(root string, depth int) error {
 		return err
 	}
 	cli.SetMergeArgs(mergeArgs)
-	m := ui.New(root, list, cli, cli, committer.New("commit"))
+	m := ui.New(root, list, cli, cli)
 	cfgPath, err := command.Path()
 	if err != nil {
 		return err

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -13,22 +12,15 @@ import (
 	"github.com/kaatinga/gitter/internal/repos"
 )
 
-type fakeRunner struct{ calls *[]string }
-
-func (f fakeRunner) Run(_ context.Context, dir, line string) (string, error) {
-	*f.calls = append(*f.calls, dir+": "+line)
-	return "Tagging in " + dir + "\nadded new tag 'v1.4.0'", nil
-}
-
 func TestUserCommands(t *testing.T) {
 	list := []repos.Repo{{Name: "clean", Path: "/w/clean"}}
 	g := fakeGit{status: map[string]git.Status{}}
-	var commits, runs []string
-	cmds := []command.Command{
-		{Name: "Tag", Run: "cosy tag", Key: "shift+f9", Confirm: true},
-		{Name: "Lint", Run: "make lint", Key: "f11"},
-	}
-	m := New("/w", list, g, g, fakeCommitter{calls: &commits}).WithCommands(cmds, fakeRunner{calls: &runs}, nil)
+	var runs []string
+	cmds := append(commitCommands,
+		command.Command{Name: "Tag", Run: "cosy tag", Key: command.KeyList{"shift+f9"}, Confirm: true},
+		command.Command{Name: "Lint", Run: "make lint", Key: command.KeyList{"f11"}},
+	)
+	m := New("/w", list, g, g).WithCommands(cmds, fakeRunner{calls: &runs}, nil)
 	m.filter = filterAll
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	m = drive(t, next.(Model), m.Init())
@@ -38,7 +30,7 @@ func TestUserCommands(t *testing.T) {
 	}
 	line := func(m Model, n int) string { return ansi.Strip(strings.Split(m.View().Content, "\n")[n]) }
 
-	if bar := line(m, 19); !strings.HasPrefix(bar, "⇧F6 Commit  ⇧F7 Push    ⇧F8 Pull all ⇧F9 Tag     F11 Lint    F5 Reload") {
+	if bar := line(m, 19); !strings.HasPrefix(bar, "⇧F6 Commit  ⇧F7 Push    ⇧F9 Tag     F11 Lint    ⇧F8 Pull all F5 Reload") {
 		t.Errorf("key bar = %q", bar)
 	}
 
@@ -64,7 +56,12 @@ func TestUserCommands(t *testing.T) {
 
 	// Without confirm one press runs it, on a clean repository too.
 	m = press(m, tea.KeyPressMsg{Code: tea.KeyF11})
-	if len(runs) != 2 || runs[1] != "/w/clean: make lint" || len(commits) != 0 {
-		t.Errorf("runs = %v, commits = %v", runs, commits)
+	if len(runs) != 2 || runs[1] != "/w/clean: make lint" {
+		t.Errorf("runs = %v", runs)
+	}
+	// Commit needs changes: on a clean repository it stays off.
+	m = press(m, tea.KeyPressMsg{Code: tea.KeyF6, Mod: tea.ModShift})
+	if len(runs) != 2 {
+		t.Errorf("Commit ran on a clean repository: %v", runs)
 	}
 }

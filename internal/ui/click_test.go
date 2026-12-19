@@ -15,7 +15,7 @@ func TestClickSelectsRepository(t *testing.T) {
 		"/w/c": {Changes: []git.Change{{X: ' ', Y: 'M', Path: "x.go"}, {X: ' ', Y: 'M', Path: "y.go"}}},
 	}}
 	var calls []string
-	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g).WithCommands(commitCommands, fakeRunner{calls: &calls}, nil)
 	m.filter = filterAll
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())

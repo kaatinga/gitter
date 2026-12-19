@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/kaatinga/gitter/internal/command"
 	"github.com/kaatinga/gitter/internal/git"
 	"github.com/kaatinga/gitter/internal/repos"
 )
@@ -60,18 +61,25 @@ func (f fakeGit) Log(context.Context, string, int) ([]git.Commit, error) {
 	return f.commits, nil
 }
 
-type fakeCommitter struct {
-	calls *[]string
+// fakeRunner records the command lines it runs. The commit tool's two
+// commands answer as the tool does; anything else prints a tag.
+type fakeRunner struct{ calls *[]string }
+
+func (f fakeRunner) Run(_ context.Context, dir, line string) (string, error) {
+	*f.calls = append(*f.calls, dir+": "+line)
+	switch line {
+	case "commit":
+		return "💪 Added commit:\nDocument the gateway\n", nil
+	case "commit push":
+		return "", errors.New("exit status 1")
+	}
+	return "Tagging in " + dir + "\nadded new tag 'v1.4.0'", nil
 }
 
-func (f fakeCommitter) Commit(_ context.Context, dir string) (string, error) {
-	*f.calls = append(*f.calls, "commit "+dir)
-	return "💪 Added commit:\nDocument the gateway\n", nil
-}
-
-func (f fakeCommitter) CommitPush(_ context.Context, dir string) (string, error) {
-	*f.calls = append(*f.calls, "push "+dir)
-	return "", errors.New("commit push: exit status 1")
+// commitCommands are Commit and Push as the README configures them.
+var commitCommands = []command.Command{
+	{Name: "Commit", Run: "commit", Key: command.KeyList{"shift+f6"}, NeedsChanges: true},
+	{Name: "Push", Run: "commit push", Key: command.KeyList{"shift+f7", "f7"}, NeedsChanges: true},
 }
 
 // drive runs cmd and feeds every message it produces back into m.
@@ -105,7 +113,7 @@ func TestView(t *testing.T) {
 		commits: commits,
 	}
 	var calls []string
-	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g).WithCommands(commitCommands, fakeRunner{calls: &calls}, nil)
 	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m = drive(t, next.(Model), m.Init())
@@ -155,7 +163,7 @@ func TestKeybar(t *testing.T) {
 		"/w/dirty": {Changes: []git.Change{{X: ' ', Y: 'M', Path: "a.go"}}},
 	}}
 	var calls []string
-	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g).WithCommands(commitCommands, fakeRunner{calls: &calls}, nil)
 	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())
@@ -167,8 +175,8 @@ func TestKeybar(t *testing.T) {
 	}
 
 	// Clean repository: Commit and Push are inactive.
-	if m.canRun() {
-		t.Fatal("canRun on a clean repository")
+	if m.canCommand(0) || m.canCommand(1) {
+		t.Fatal("Commit or Push enabled on a clean repository")
 	}
 	if _, cmd := clickFkey(m, 0); cmd != nil {
 		t.Error("⇧F6 Commit acted on a clean repository")
@@ -199,11 +207,11 @@ func TestKeybar(t *testing.T) {
 	if _, again := m.Update(tea.KeyPressMsg{Code: tea.KeyF6, Mod: tea.ModShift}); again != nil {
 		t.Error("second commit started while the first runs")
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "dirty: committing…") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "dirty: Commit…") {
 		t.Error("run in progress not shown")
 	}
 	m = drive(t, m, cmd)
-	if m.noticeFailed || m.notice != "dirty: committed · Document the gateway" {
+	if m.noticeFailed || m.notice != "dirty: Commit done · Document the gateway" {
 		t.Errorf("notice = %q failed=%v", m.notice, m.noticeFailed)
 	}
 
@@ -214,11 +222,11 @@ func TestKeybar(t *testing.T) {
 	m = press(m, tea.Key{Code: tea.KeyF14})
 	m = press(m, tea.Key{Code: tea.KeyF15})
 	m = press(m, tea.Key{Code: tea.KeyF7})
-	want := "commit /w/dirty,push /w/dirty,commit /w/dirty,push /w/dirty,push /w/dirty"
+	want := "/w/dirty: commit,/w/dirty: commit push,/w/dirty: commit,/w/dirty: commit push,/w/dirty: commit push"
 	if got := strings.Join(calls, ","); got != want {
 		t.Errorf("calls = %v\nwant    %v", got, want)
 	}
-	if !m.noticeFailed || !strings.Contains(ansi.Strip(m.View().Content), "dirty: commit push: exit status 1") {
+	if !m.noticeFailed || !strings.Contains(ansi.Strip(m.View().Content), "dirty: Push: exit status 1") {
 		t.Errorf("push failure not shown: %q", m.notice)
 	}
 
@@ -236,7 +244,7 @@ func TestRepoRowsColourInsteadOfMarker(t *testing.T) {
 		"/w/dirty": {Changes: []git.Change{{X: ' ', Y: 'M', Path: "a.go"}}},
 	}}
 	var calls []string
-	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g).WithCommands(commitCommands, fakeRunner{calls: &calls}, nil)
 	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())
@@ -285,7 +293,7 @@ func TestPullAll(t *testing.T) {
 		},
 	}
 	var calls []string
-	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g).WithCommands(commitCommands, fakeRunner{calls: &calls}, nil)
 	m.filter = filterAll // these tests walk the whole list
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 	m = drive(t, next.(Model), m.Init())
@@ -296,7 +304,7 @@ func TestPullAll(t *testing.T) {
 	if m.pull == nil || m.pull.total != 6 || m.pull.skipped != 1 {
 		t.Fatalf("pull run = %+v", m.pull)
 	}
-	if m.canPull() || m.canRun() {
+	if m.canPull() || m.canCommand(0) {
 		t.Error("Pull all or Commit allowed while Pull all runs")
 	}
 	if !strings.Contains(ansi.Strip(m.View().Content), "pulling… 0/6") {
@@ -357,7 +365,7 @@ func TestFilters(t *testing.T) {
 		"/w/d": {Changes: []git.Change{{X: '?', Y: '?', Path: "z"}}},
 	}}
 	var calls []string
-	m := New("/w", list, g, g, fakeCommitter{calls: &calls})
+	m := New("/w", list, g, g).WithCommands(commitCommands, fakeRunner{calls: &calls}, nil)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = drive(t, next.(Model), m.Init())
 

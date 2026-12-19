@@ -65,14 +65,13 @@ type logMsg struct {
 
 // Model is the Bubble Tea model of the whole screen.
 type Model struct {
-	root      string
-	repos     []repos.Repo
-	git       Inspector
-	puller    Puller
-	committer Committer
-	state     map[string]*repoState
-	running   map[string]job // repository path → run in progress there
-	pull      *pullRun       // Pull all in progress, else nil
+	root    string
+	repos   []repos.Repo
+	git     Inspector
+	puller  Puller
+	state   map[string]*repoState
+	running map[string]job // repository path → run in progress there
+	pull    *pullRun       // Pull all in progress, else nil
 
 	commands []command.Command // the user's own key bar commands
 	runner   Runner
@@ -90,9 +89,9 @@ type Model struct {
 }
 
 // New returns the model for the repositories found below root.
-func New(root string, list []repos.Repo, g Inspector, p Puller, c Committer) Model {
+func New(root string, list []repos.Repo, g Inspector, p Puller) Model {
 	m := Model{
-		root: root, repos: list, git: g, puller: p, committer: c,
+		root: root, repos: list, git: g, puller: p,
 		state:   make(map[string]*repoState),
 		running: make(map[string]job),
 		filter:  filterChanged,
@@ -264,10 +263,6 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.cycleFocus(1)
 		}
 		return m, nil
-	case keyCommit, keyCommitLegacy:
-		return m.start(actionCommit)
-	case keyPush, keyPushLegacy, keyPushFn:
-		return m.start(actionPush)
 	case keyPullAll, keyPullAllLegacy, keyPullAllFn:
 		return m.startPull()
 	case "1", "2", "3":
