@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"gopkg.in/yaml.v3"
@@ -38,7 +39,14 @@ type Command struct {
 	// NeedsChanges keeps the command off while the selected repository has
 	// no uncommitted changes, as for a commit.
 	NeedsChanges bool `yaml:"needs_changes"`
+	// Timeout stops the command after this long, such as 30m;
+	// DefaultTimeout when empty.
+	Timeout time.Duration `yaml:"timeout"`
 }
+
+// DefaultTimeout bounds a command without a timeout of its own: the commit
+// tool asks an AI model for the message and may push over the network.
+const DefaultTimeout = 3 * time.Minute
 
 // KeyList is one key or several; in YAML a string or a list of strings.
 type KeyList []string
@@ -104,6 +112,10 @@ func Load(path string, reserved []string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %s has no run", path, cmd.Name)
 		case len(cmd.Key) == 0 || slices.Contains(cmd.Key, ""):
 			return Config{}, fmt.Errorf("%s: %s has no key", path, cmd.Name)
+		case cmd.Timeout < 0:
+			return Config{}, fmt.Errorf("%s: %s: negative timeout", path, cmd.Name)
+		case cmd.Timeout == 0:
+			cmd.Timeout = DefaultTimeout
 		}
 		for _, k := range cmd.Keys() {
 			if owner, ok := taken[k]; ok {

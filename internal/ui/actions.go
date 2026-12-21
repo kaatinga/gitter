@@ -1,16 +1,10 @@
 package ui
 
 import (
-	"time"
-
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/kaatinga/gitter/internal/command"
 )
-
-// actionTimeout bounds one run of a command: the commit tool asks an AI
-// model for the message and may push over the network.
-const actionTimeout = 3 * time.Minute
 
 // job is a run in progress in one repository: one of the user's commands.
 type job struct {

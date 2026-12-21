@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -67,7 +68,7 @@ func (m Model) pressCommand(i, armed int) (Model, tea.Cmd) {
 	m.notice, m.noticeFailed = "", false
 	run := m.runner
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(c.Timeout, command.DefaultTimeout))
 		defer cancel()
 		out, err := run.Run(ctx, r.Path, c.Run)
 		return actionDoneMsg{path: r.Path, job: j, out: out, err: err}

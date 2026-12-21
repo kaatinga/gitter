@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, s string) string {
@@ -42,6 +43,9 @@ commands:
 	}
 	if k := got.Keys(); len(k) != 2 || k[1] != "f17" {
 		t.Errorf("keys = %v", k)
+	}
+	if got.Timeout != DefaultTimeout {
+		t.Errorf("timeout = %v", got.Timeout)
 	}
 	if got.Label() != "⇧F9" {
 		t.Errorf("label = %q", got.Label())
@@ -94,5 +98,15 @@ func TestKeyList(t *testing.T) {
 	got := c.Commands[0]
 	if k := got.Keys(); strings.Join(k, " ") != "shift+f7 f15 f7" || got.Label() != "⇧F7" || !got.NeedsChanges {
 		t.Errorf("keys %v, label %q, needs_changes %v", k, got.Label(), got.NeedsChanges)
+	}
+}
+
+func TestTimeout(t *testing.T) {
+	c, err := Load(write(t, "commands:\n  - {name: Deploy, run: cosy go deploy, key: shift+f10, timeout: 30m}\n"), nil)
+	if err != nil || c.Commands[0].Timeout != 30*time.Minute {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := Load(write(t, "commands:\n  - {name: D, run: x, key: f11, timeout: soon}\n"), nil); err == nil {
+		t.Error("timeout: soon accepted")
 	}
 }

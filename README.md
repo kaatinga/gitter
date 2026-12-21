@@ -117,6 +117,11 @@ commands:
     run: cosy tag
     key: shift+f9
     confirm: true        # optional: the first press only asks, a second press runs it
+  - name: Deploy
+    run: cosy go deploy
+    key: shift+f10
+    confirm: true
+    timeout: 30m         # optional: how long it may run; 3m when left out
 ```
 
 [`commit`](https://github.com/kaatinga/commit) stages every change, has
@@ -125,8 +130,9 @@ on `PATH` and find `MISTRAL_API_KEY` in the environment gitter was started
 from.
 
 - A command runs with `/bin/sh -c` in the selected repository and gets no
-  terminal: one that asks for input fails instead of waiting. It may take up
-  to 3 minutes. One command at a time per repository.
+  terminal: one that asks for input fails instead of waiting. It is stopped
+  after its `timeout` (3 minutes unless set). One command at a time per
+  repository.
 - The notification line shows it running, then the commit message after
   “Added commit:” or the last line of its output, or its error in red. The
   repository is reloaded.
