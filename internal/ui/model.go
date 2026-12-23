@@ -77,6 +77,8 @@ type Model struct {
 	runner   Runner
 	armed    int // 1 + index of the command waiting for its second press, 0 none
 
+	refreshEvery time.Duration // re-read all repositories this often; 0 never
+
 	notice       string // result of the last action, shown in the bottom line
 	noticeFailed bool
 
@@ -102,7 +104,7 @@ func New(root string, list []repos.Repo, g Inspector, p Puller) Model {
 	return m
 }
 
-func (m Model) Init() tea.Cmd { return m.loadAll() }
+func (m Model) Init() tea.Cmd { return tea.Batch(m.loadAll(), m.nextRefresh()) }
 
 // loadAll reads the status of every repository (for the dirty markers) and
 // the log of the selected one.
@@ -223,6 +225,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case actionDoneMsg:
 		return m.finish(msg)
+
+	case refreshMsg:
+		return m.refresh()
 
 	case pullDoneMsg:
 		return m.finishPull(msg)

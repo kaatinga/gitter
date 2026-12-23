@@ -168,5 +168,5 @@ repository (submodules, nested clones).
 | click | select the repository, file or commit, and focus its panel |
 | mouse wheel | scroll the panel under the pointer |
 | `1` / `2` / `3` | list all / updated / issues |
-| `r` `F5` | reload everything |
+| `r` `F5` | reload everything (gitter also re-reads every repository by itself every 30 seconds) |
 | `q` `F10` `ctrl+c` | quit |

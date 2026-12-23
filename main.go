@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -16,6 +17,11 @@ import (
 	"github.com/kaatinga/gitter/internal/repos"
 	"github.com/kaatinga/gitter/internal/ui"
 )
+
+// refreshInterval is how often gitter re-reads every repository by itself.
+// A round is one `git status` per repository, eight at a time, without
+// taking the index lock: well under a second for the workspace.
+const refreshInterval = 30 * time.Second
 
 func main() {
 	// git calls gitter back as the merge driver for go.mod during Pull all.
@@ -65,7 +71,7 @@ func run(root string, depth int) error {
 		return err
 	}
 	cfg, cfgErr := command.Load(cfgPath, ui.ReservedKeys)
-	m = m.WithCommands(cfg.Commands, command.Shell{}, cfgErr)
+	m = m.WithCommands(cfg.Commands, command.Shell{}, cfgErr).WithRefresh(refreshInterval)
 	_, err = tea.NewProgram(m).Run()
 	return err
 }
