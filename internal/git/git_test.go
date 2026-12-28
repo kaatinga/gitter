@@ -246,3 +246,18 @@ func TestDivergedMerge(t *testing.T) {
 		t.Errorf("conflict not in status: %+v", st)
 	}
 }
+
+func TestAhead(t *testing.T) {
+	for branch, want := range map[string]int{
+		"main...origin/main":                     0,
+		"main...origin/main [ahead 6]":           6,
+		"main...origin/main [ahead 2, behind 1]": 2,
+		"main...origin/main [behind 3]":          0,
+		"main":                                   0,
+		"No commits yet on main":                 0,
+	} {
+		if got := (Status{Branch: branch}).Ahead(); got != want {
+			t.Errorf("%q: Ahead() = %d, want %d", branch, got, want)
+		}
+	}
+}

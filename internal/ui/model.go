@@ -469,6 +469,8 @@ func (m Model) repoRows() []row {
 			style = styles.bad
 		case len(st.status.Changes) > 0:
 			style = styles.dirty
+		case st.status.Ahead() > 0:
+			style = styles.unpushed
 		}
 		rows[i] = row{
 			plain:  " " + r.Name,

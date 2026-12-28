@@ -4,13 +4,14 @@ A two-panel terminal UI for git, in the spirit of Midnight Commander, for a
 workspace folder that holds many separate repositories.
 
 - **Left:** the git repositories below the folder, as a flat list, under a
-  filter toolbar: **all**, **updated** (uncommitted changes, the default) and
+  filter toolbar: **all**, **updated** (uncommitted changes or unpushed commits, the default) and
   **issues** (unresolved merge conflicts). Click a filter or press `1`, `2`,
   `3`. Switching keeps the cursor on the repository you chose when it is
   listed. Names are
   coloured by state: black on red with a merge conflict, red when the last
   pull failed or the status could not be read, black on light blue with
-  uncommitted changes, the normal colour when clean.
+  uncommitted changes, black on orange with commits not pushed yet (and no
+  uncommitted changes), the normal colour when clean.
 - **Top right:** the changed files of the selected repository. The panel is
   hidden when the working tree is clean.
 - **Bottom right:** the commits of the selected repository (newest 500), with

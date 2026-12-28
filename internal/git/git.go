@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -48,6 +49,24 @@ func (s Status) Conflicted() bool {
 // the header then reads "main...origin/main".
 func (s Status) HasUpstream() bool {
 	return strings.Contains(s.Branch, "...")
+}
+
+// Ahead returns how many local commits the upstream does not have yet, from
+// the "[ahead 2]" or "[ahead 2, behind 1]" part of the branch line.
+func (s Status) Ahead() int {
+	_, rest, ok := strings.Cut(s.Branch, "[ahead ")
+	if !ok {
+		return 0
+	}
+	end := strings.IndexAny(rest, ",]")
+	if end < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // Commit is one entry of `git log`.

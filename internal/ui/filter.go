@@ -35,7 +35,8 @@ func (m Model) listed(path string) bool {
 	st := m.state[path]
 	switch m.filter {
 	case filterChanged:
-		return st.statusLoaded && len(st.status.Changes) > 0
+		// Changes to commit or commits to push.
+		return st.statusLoaded && (len(st.status.Changes) > 0 || st.status.Ahead() > 0)
 	case filterIssues:
 		return st.statusLoaded && st.status.Conflicted()
 	}
@@ -95,7 +96,7 @@ func (m Model) listEmpty() string {
 	}
 	switch m.filter {
 	case filterChanged:
-		return "no uncommitted changes"
+		return "nothing to commit or push"
 	case filterIssues:
 		return "no merge conflicts"
 	}

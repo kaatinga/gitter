@@ -446,3 +446,25 @@ func TestFilters(t *testing.T) {
 		t.Error("frame is not 20 lines")
 	}
 }
+
+func TestUnpushedOrange(t *testing.T) {
+	list := []repos.Repo{{Name: "ahead", Path: "/w/ahead"}, {Name: "both", Path: "/w/both"}, {Name: "clean", Path: "/w/clean"}}
+	g := fakeGit{status: map[string]git.Status{
+		"/w/ahead": {Branch: "main...origin/main [ahead 2]"},
+		"/w/both":  {Branch: "main...origin/main [ahead 1]", Changes: []git.Change{{X: ' ', Y: 'M', Path: "a.go"}}},
+		"/w/clean": {Branch: "main...origin/main"},
+	}}
+	m := New("/w", list, g, g)
+	m = drive(t, m, m.Init())
+	// The default filter, updated, lists both repositories with work to do.
+	rows := m.repoRows()
+	if len(rows) != 2 {
+		t.Fatalf("updated lists %d repositories", len(rows))
+	}
+	if rows[0].styled != " "+styles.unpushed.Render("ahead") {
+		t.Errorf("unpushed not orange: %q", rows[0].styled)
+	}
+	if rows[1].styled != " "+styles.dirty.Render("both") {
+		t.Errorf("uncommitted changes should win over unpushed commits: %q", rows[1].styled)
+	}
+}

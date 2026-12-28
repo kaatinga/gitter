@@ -141,6 +141,7 @@ var styles = struct {
 	author, refs          lipgloss.Style
 	staged, unstaged      lipgloss.Style
 	untracked, dirty, bad lipgloss.Style
+	unpushed              lipgloss.Style
 	help, notice, failure lipgloss.Style
 	busy, conflict        lipgloss.Style
 	filterOn, filterOff   lipgloss.Style
@@ -162,6 +163,7 @@ var styles = struct {
 	unstaged:      lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	untracked:     lipgloss.NewStyle().Foreground(lipgloss.Color("5")),
 	dirty:         lipgloss.NewStyle().Background(lipgloss.Color("117")).Foreground(lipgloss.Color("0")), // light blue, inverted
+	unpushed:      lipgloss.NewStyle().Background(lipgloss.Color("214")).Foreground(lipgloss.Color("0")), // orange, inverted
 	bad:           lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 	help:          lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
 	notice:        lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
